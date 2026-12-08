@@ -1,8 +1,8 @@
 -- Luau, Roblox executor, client-side
--- Kaisar Panel v15 — FINAL all-in-one
+-- Kaisar Panel v17 FINAL — every module combined
 
-print("═══════════════════════════════════════════════")
-print("[Kaisar] BOOT v15")
+print("═══════════════════════════════════════════")
+print("[Kaisar] BOOT v17 FINAL")
 
 local ok, err = pcall(function()
 
@@ -18,10 +18,10 @@ local HS = game:GetService("HttpService")
 local LP = Players.LocalPlayer
 local PlayerGui = LP:FindFirstChildOfClass("PlayerGui")
 local Mouse = LP:GetMouse()
-
 if not PlayerGui then error("PlayerGui not found") end
+
 for _, o in ipairs(PlayerGui:GetChildren()) do
-    if o:IsA("ScreenGui") and (o.Name == "KaisarPanel" or o.Name == "KaisarFarmPro" or o.Name == "KaisarGiant") then
+    if o:IsA("ScreenGui") and (o.Name == "KaisarPanel" or o.Name == "KaisarFarmPro" or o.Name == "KaisarGiant" or o.Name == "KaisarUI" or o.Name == "KaisarProxy" or o.Name == "KaisarFarm" or o.Name == "KaisarFarmPro") then
         pcall(function() o:Destroy() end)
     end
 end
@@ -41,10 +41,7 @@ local function mk(cls, props, parent)
     o.Parent = parent
     return o
 end
-local function round(o, r)
-    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, r or 8); c.Parent = o
-    return c
-end
+local function round(o, r) local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, r or 8); c.Parent = o; return c end
 local function stroke(o, col, th)
     local s = Instance.new("UIStroke"); s.Color = col or C.border; s.Thickness = th or 1
     s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; s.Parent = o
@@ -71,11 +68,21 @@ local function randName(p)
     for i = 1, math.random(4, 8) do local i2 = math.random(1, #chars); r = r..chars:sub(i2, i2) end
     return p.."_"..r
 end
+local function objPos(o)
+    if o:IsA("BasePart") then return o.Position end
+    local p = o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart")
+    return p and p.Position
+end
+local function countTools()
+    local bp = getBP(); if not bp then return 0 end
+    local n = 0
+    for _, c in ipairs(bp:GetChildren()) do if c:IsA("Tool") then n = n + 1 end end
+    return n
+end
 
 -- AntiBan
 local AntiBan = {
     Stealth = {on = false, factor = 1, jitter = 0.3},
-    RateLimit = {on = false, maxPerSec = 20, calls = {}},
 }
 function AntiBan.wait()
     if not AntiBan.Stealth.on then return task.wait(0.03) end
@@ -90,7 +97,7 @@ gui.Name = "KaisarPanel"; gui.ResetOnSpawn = false; gui.DisplayOrder = 100
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Global; gui.Parent = PlayerGui
 
 local win = mk("Frame", {
-    Size = UDim2.new(0, 920, 0, 740), Position = UDim2.new(0.5, -460, 0.5, -370),
+    Size = UDim2.new(0, 960, 0, 760), Position = UDim2.new(0.5, -480, 0.5, -380),
     BackgroundColor3 = C.bg, BorderSizePixel = 0, Active = true, ClipsDescendants = true, ZIndex = 1,
 }, gui)
 round(win, 14); stroke(win, C.border, 1)
@@ -102,10 +109,10 @@ round(logo, 8); gradient(logo, C.accent, C.accent2)
 mk("TextLabel", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "K",
     TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBlack, TextSize = 15, ZIndex = 4 }, logo)
 mk("TextLabel", { Size = UDim2.new(0, 500, 0, 28), Position = UDim2.new(0, 56, 0, 12),
-    BackgroundTransparency = 1, Text = "Kaisar Panel v15 FINAL", TextColor3 = C.text,
+    BackgroundTransparency = 1, Text = "Kaisar Panel v17 FINAL", TextColor3 = C.text,
     Font = Enum.Font.GothamBold, TextSize = 17, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, header)
-mk("TextLabel", { Size = UDim2.new(0, 700, 0, 14), Position = UDim2.new(0, 56, 0, 32),
-    BackgroundTransparency = 1, Text = "anti-ban · farm · giant · steal · combat · esp · players · data · everything",
+mk("TextLabel", { Size = UDim2.new(0, 750, 0, 14), Position = UDim2.new(0, 56, 0, 32),
+    BackgroundTransparency = 1, Text = "17 вкладок · всё собрано · 60+ функций",
     TextColor3 = C.dim, Font = Enum.Font.Gotham, TextSize = 10,
     TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, header)
 
@@ -123,7 +130,7 @@ local minBtn = hBtn("-", -80, C.accent)
 local minimized = false
 minBtn.MouseButton1Click:Connect(function()
     minimized = not minimized
-    TweenSvc:Create(win, TweenInfo.new(0.25), {Size = minimized and UDim2.new(0, 920, 0, 52) or UDim2.new(0, 920, 0, 740)}):Play()
+    TweenSvc:Create(win, TweenInfo.new(0.25), {Size = minimized and UDim2.new(0, 960, 0, 52) or UDim2.new(0, 960, 0, 760)}):Play()
     minBtn.Text = minimized and "O" or "-"
 end)
 closeBtn.MouseButton1Click:Connect(function() gui:Destroy() end)
@@ -260,8 +267,8 @@ local function slider(parent, label, minv, maxv, def, cb, order)
     return st
 end
 
-local function button(parent, label, color, cb, order)
-    local b = mk("TextButton", { Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = C.card2,
+local function button(parent, label, color, cb, order, height)
+    local b = mk("TextButton", { Size = UDim2.new(1, 0, 0, height or 26), BackgroundColor3 = C.card2,
         BorderSizePixel = 0, Text = label, TextColor3 = C.text,
         Font = Enum.Font.GothamSemibold, TextSize = 10, AutoButtonColor = false,
         Active = true, LayoutOrder = order or 0, ZIndex = 5 }, parent)
@@ -315,424 +322,112 @@ local function notify(text, color)
     task.delay(3, function() if c then c:Destroy() end end)
 end
 
--- STATES
+-- STATE
 local S = {
     Speed={on=false,val=50,conn=nil}, Jump={on=false,val=200,conn=nil},
     Fly={on=false,conn=nil,bv=nil,bg=nil}, Noclip={on=false,conn=nil}, InfJump={on=false,conn=nil},
     Aimbot={on=false,fov=200,smooth=0.2,conn=nil,circle=nil,prediction=0.15},
     AimAssist={on=false,fov=150,smooth=0.4,conn=nil},
-    KillAura={on=false,range=20}, Wallbang={on=false,origIndex=nil},
+    KillAura={on=false,range=20,thread=nil}, Wallbang={on=false,origIndex=nil},
+    SilentAim={on=false,origIndex=nil},
     AntiAim={on=false,bg=nil}, AutoParry={on=false,conn=nil,range=15,remotes={}},
-    AntiRagdoll={on=false,conn=nil}, AntiFling={on=false,conn=nil},
-    AntiTP={on=false,conn=nil,savedPos=nil}, AntiDeath={on=false,conn=nil}, AntiVoid={on=false,conn=nil},
+    AntiRagdoll={on=false,conn=nil}, AntiStun={on=false,conn=nil},
+    AntiFling={on=false,conn=nil}, AntiTP={on=false,conn=nil,savedPos=nil},
+    AntiDeath={on=false,conn=nil}, AntiVoid={on=false,conn=nil},
+    GodMode={on=false,conn=nil},
     AntiAFK={on=false,thread=nil}, SpeedHook={on=false,restore=nil},
     ESP={on=false,hl={},boxes={},tracers={},labels={}},
     ItemESP={on=false,hl={}},
-    SilentAim={on=false,origIndex=nil},
+    Hitbox={on=false,originals={},size=20},
     RapidFire={on=false,thread=nil}, InfAmmo={on=false,thread=nil},
+    Spider={on=false,conn=nil}, WalkWater={on=false,conn=nil},
+    ChatSpam={on=false,thread=nil},
+    EggDupe={on=false},
 }
 
--- Farm state
-local Farm = {
-    Found={}, Auto=false, Thread=nil, Range=200,
-    MyOnly=true, RipeOnly=true,
-    UsePrompt=true, UseClick=true, UseTouch=true,
-    Delay=0.05, FastMode=false, BurstSize=5,
-    StopWhenFull=true, MaxTools=50, StopAfterEmpty=5,
-    Total=0, EmptyCycles=0,
-    kw={"apple","orange","banana","carrot","tomato","corn","pumpkin","strawberry","blueberry",
-        "watermelon","pineapple","grape","cherry","peach","pear","lemon","lime","mango","coconut",
-        "pepper","onion","potato","cabbage","broccoli","wheat","rice","bean","melon","kiwi",
-        "cucumber","raspberry","cranberry","fruit","berry","crop","harvest","cane","mushroom","flower","plant"},
-}
-
--- Giant state
-local Giant = {
-    Enabled=false, ScaleFactor=5, MakeRare=true, RenamePrefix="XXL",
-    Conn=nil, Known={}, RareAttrs={"Rarity","Rare","IsRare","Tier","Rank","Level","Power","Damage","Multiplier"},
-}
-
--- helpers farm
-local function getObjPos(o)
-    if o:IsA("BasePart") then return o.Position end
-    local p = o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart")
-    return p and p.Position
-end
-local function isFruit(o)
-    local ln = string.lower(o.Name)
-    for _, k in ipairs(Farm.kw) do if string.find(ln, k, 1, true) then return true end end
-    for _, d in ipairs(o:GetDescendants()) do
-        if d:IsA("ProximityPrompt") then
-            local at = string.lower(d.ActionText or "")
-            if at:find("harvest") or at:find("collect") or at:find("pick") then return true end
-        end
-    end
-    return false
-end
-
-local function isRipe(o)
-    local hasPrompt = false
-    local anyEnabled = false
-    local promptText = ""
-    for _, d in ipairs(o:GetDescendants()) do
-        if d:IsA("ProximityPrompt") then
-            hasPrompt = true
-            if d.Enabled then anyEnabled = true end
-            promptText = (d.ActionText or ""):lower()
-        end
-    end
-    if hasPrompt then
-        if not anyEnabled then return false, "prompt_disabled" end
-        if promptText:find("plant") or promptText:find("water") or promptText:find("grow") or promptText:find("wait") then
-            return false, "prompt_notready"
-        end
-        return true, "prompt_ready"
-    end
-    for _, a in ipairs({"Ripe","IsRipe","Ready","Grown","Mature","Harvestable","CanHarvest","Full","Complete"}) do
-        local ok2, v = pcall(function() return o:GetAttribute(a) end)
-        if ok2 and v ~= nil then
-            if type(v) == "boolean" then return v, "attr_"..a end
-            if type(v) == "number" then return v >= 1, "attr_num_"..a end
-        end
-    end
-    for _, d in ipairs(o:GetDescendants()) do
-        local dnl = string.lower(d.Name)
-        if d:IsA("BoolValue") and (dnl:find("ripe") or dnl:find("ready") or dnl:find("grown")) then
-            return d.Value, "bool_"..d.Name
-        end
-        if (d:IsA("NumberValue") or d:IsA("IntValue")) and (dnl:find("growth") or dnl:find("stage") or dnl:find("level")) then
-            if d.Value >= 5 then return true, "num_ripe" end
-            if d.Value <= 1 then return false, "num_unripe" end
-        end
-    end
-    local ln = string.lower(o.Name)
-    for _, k in ipairs({"unripe","seed","sprout","tiny","young","baby","growing","wet","planted"}) do
-        if string.find(ln, k, 1, true) then return false, "name_unripe" end
-    end
-    for _, k in ipairs({"ripe","ready","mature","grown","harvest","full"}) do
-        if string.find(ln, k, 1, true) then return true, "name_ripe" end
-    end
-    return nil, "unknown"
-end
-
-local function isMyGarden(o, myPos)
-    local anc = o
-    while anc and anc ~= WS do
-        local al = string.lower(anc.Name)
-        if string.find(al, string.lower(LP.Name), 1, true) or string.find(al, string.lower(LP.DisplayName), 1, true) then
-            return true
-        end
-        if al:find("plot") or al:find("garden") or al:find("base") or al:find("farm") then
-            local op = getObjPos(o)
-            if op and myPos and (op - myPos).Magnitude <= Farm.Range then return true end
-        end
-        anc = anc.Parent
-    end
-    local op = getObjPos(o)
-    return op and myPos and (op - myPos).Magnitude <= Farm.Range
-end
-
-local function scanFarm()
-    Farm.Found = {}
-    local r = getRoot(); if not r then return Farm.Found end
-    local myPos = r.Position
-    local seen = {}
-    for _, o in ipairs(WS:GetDescendants()) do
-        if (not LP.Character or not o:IsDescendantOf(LP.Character)) and not seen[o] then
-            if (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and isFruit(o) then
-                local pos = getObjPos(o)
-                if pos then
-                    local dist = (pos - myPos).Magnitude
-                    if dist <= Farm.Range then
-                        if not Farm.MyOnly or isMyGarden(o, myPos) then
-                            local ripe, reason = isRipe(o)
-                            local should
-                            if Farm.RipeOnly then should = (ripe == true) else should = true end
-                            if should then
-                                seen[o] = true
-                                table.insert(Farm.Found, {obj=o, pos=pos, dist=dist, name=o.Name, ripe=ripe, reason=reason})
-                            end
-                        end
-                    end
+-- Combat helpers
+local function getClosest(fov, part, predict)
+    fov = fov or 200; part = part or "Head"; predict = predict or 0
+    local cam = WS.CurrentCamera
+    if not cam then return nil end
+    local center = Vector2.new(cam.ViewportSize.X/2, cam.ViewportSize.Y/2)
+    local closest, dist = nil, fov
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP and p.Character then
+            local t = p.Character:FindFirstChild(part) or p.Character:FindFirstChild("HumanoidRootPart")
+            if t then
+                local pos = t.Position
+                if predict > 0 then pos = pos + t.AssemblyLinearVelocity * predict end
+                local s, on = cam:WorldToViewportPoint(pos)
+                if on then
+                    local d = (Vector2.new(s.X, s.Y) - center).Magnitude
+                    if d < dist then closest = {part=t, pos=pos}; dist = d end
                 end
             end
         end
     end
-    table.sort(Farm.Found, function(a,b) return a.dist < b.dist end)
-    return Farm.Found
+    return closest
 end
 
-local function countTools()
-    local bp = getBP(); if not bp then return 0 end
-    local n = 0
-    for _, c in ipairs(bp:GetChildren()) do if c:IsA("Tool") then n = n + 1 end end
-    return n
+local function findPlayer(name)
+    for _, p in ipairs(Players:GetPlayers()) do if p.Name:lower() == name:lower() then return p end end
 end
 
-local function isBpFull()
-    if not Farm.StopWhenFull then return false end
-    local cnt = countTools()
-    local bp = getBP()
-    if bp then
-        local cap = bp:GetAttribute("Capacity") or bp:GetAttribute("MaxSlots")
-        if type(cap) == "number" and cap > 0 then return cnt >= cap end
-    end
-    return cnt >= Farm.MaxTools
+local function tpPlayer(name)
+    local p = findPlayer(name); if not p or not p.Character then return end
+    local tr = p.Character:FindFirstChild("HumanoidRootPart")
+    local r = getRoot()
+    if tr and r then r.CFrame = CFrame.new(tr.Position + Vector3.new(0,3,0)); notify("TP "..p.Name, C.green) end
 end
-
-local function collectNear(o)
-    local ok2 = false
-    if Farm.UsePrompt then
-        for _, d in ipairs(o:GetDescendants()) do
-            if d:IsA("ProximityPrompt") and d.Enabled then
-                pcall(function()
-                    d:InputHoldBegin()
-                    task.wait(d.HoldDuration > 0 and d.HoldDuration or 0.02)
-                    d:InputHoldEnd()
-                end)
-                ok2 = true
+local function freezePlayer(name)
+    local p = findPlayer(name); if not p or not p.Character then return end
+    local tr = p.Character:FindFirstChild("HumanoidRootPart")
+    if tr then tr.Anchored = true; notify("Freeze "..p.Name, C.cyan); task.delay(2, function() if tr and tr.Parent then tr.Anchored = false end end) end
+end
+local function flingPlayer(name)
+    local p = findPlayer(name); if not p or not p.Character then return end
+    local tr = p.Character:FindFirstChild("HumanoidRootPart"); if not tr then return end
+    local bv = Instance.new("BodyAngularVelocity")
+    bv.AngularVelocity = Vector3.new(1e5,1e5,1e5); bv.MaxTorque = Vector3.new(1e6,1e6,1e6)
+    bv.Parent = tr; task.delay(3, function() pcall(function() bv:Destroy() end) end)
+    notify("Fling "..p.Name, C.red)
+end
+local function spectate(name)
+    local p = findPlayer(name); if not p or not p.Character then return end
+    local tr = p.Character:FindFirstChild("HumanoidRootPart") or p.Character:FindFirstChild("Head")
+    if tr then WS.CurrentCamera.CameraSubject = tr; notify("Spectate "..p.Name, C.cyan) end
+end
+local function stopSpectate()
+    local h = getHum(); if h then WS.CurrentCamera.CameraSubject = h end; notify("Spectate off", C.dim)
+end
+local function killAttempt(name)
+    local p = findPlayer(name); if not p or not p.Character then return end
+    local h = p.Character:FindFirstChildOfClass("Humanoid")
+    if h then pcall(function() h:TakeDamage(h.MaxHealth) end) end
+    for _, r in ipairs(RS:GetDescendants()) do
+        if r:IsA("RemoteEvent") then
+            local ln = string.lower(r.Name)
+            if ln:find("kill") or ln:find("damage") or ln:find("attack") then
+                pcall(function() r:FireServer(p) end)
             end
         end
     end
-    if Farm.UseClick then
-        for _, d in ipairs(o:GetDescendants()) do
-            if d:IsA("ClickDetector") and d.Enabled then
-                pcall(function() fireclickdetector(d) end)
-                ok2 = true
+    notify("Kill attempt: "..p.Name, C.red)
+end
+local function bringAttempt(name)
+    local p = findPlayer(name); if not p or not p.Character then return end
+    for _, r in ipairs(RS:GetDescendants()) do
+        if r:IsA("RemoteEvent") then
+            local ln = string.lower(r.Name)
+            if ln:find("tp") or ln:find("teleport") or ln:find("bring") then
+                pcall(function() r:FireServer(p.Character.HumanoidRootPart.CFrame) end)
             end
         end
     end
-    if Farm.UseTouch then
-        local r = getRoot()
-        if r then
-            local part = o:IsA("BasePart") and o or (o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart"))
-            if part then
-                pcall(function()
-                    firetouchinterest(r, part, 0)
-                    task.wait(0.02)
-                    firetouchinterest(r, part, 1)
-                end)
-                ok2 = true
-            end
-        end
-    end
-    return ok2
+    notify("Bring attempt: "..p.Name, C.cyan)
 end
 
-local function tpHarvest(e)
-    if not e or not e.obj or not e.obj.Parent then return false end
-    local r = getRoot(); if not r then return false end
-    local pos = getObjPos(e.obj); if not pos then return false end
-    r.CFrame = CFrame.new(pos + Vector3.new(0, 4, 0))
-    task.wait(Farm.FastMode and 0.02 or 0.08)
-    return collectNear(e.obj)
-end
-
-local FarmStatus = nil
-local function stopFarm(reason)
-    Farm.Auto = false
-    if Farm.Thread then pcall(task.cancel, Farm.Thread); Farm.Thread = nil end
-    if FarmStatus then
-        pcall(function()
-            FarmStatus.Text = "OFF: "..(reason or "manual")
-            FarmStatus.TextColor3 = C.red
-        end)
-    end
-end
-
-local function startFarm()
-    if Farm.Thread then return end
-    Farm.Auto = true
-    Farm.Total = 0
-    Farm.EmptyCycles = 0
-    Farm.Thread = task.spawn(function()
-        while Farm.Auto do
-            if isBpFull() then stopFarm("Рюкзак полон"); break end
-            local found = scanFarm()
-            if #found == 0 then
-                Farm.EmptyCycles = Farm.EmptyCycles + 1
-                if FarmStatus then
-                    pcall(function()
-                        FarmStatus.Text = ("Пусто %d/%d"):format(Farm.EmptyCycles, Farm.StopAfterEmpty)
-                        FarmStatus.TextColor3 = C.gold
-                    end)
-                end
-                if Farm.EmptyCycles >= Farm.StopAfterEmpty then stopFarm("Нет фруктов"); break end
-                task.wait(1)
-            else
-                Farm.EmptyCycles = 0
-                if Farm.FastMode and Farm.BurstSize > 1 then
-                    local i = 1
-                    while i <= #found and Farm.Auto do
-                        if isBpFull() then stopFarm("Рюкзак полон"); break end
-                        local batch = {}
-                        local j = i
-                        while j <= math.min(i + Farm.BurstSize - 1, #found) do
-                            table.insert(batch, found[j])
-                            j = j + 1
-                        end
-                        local r = getRoot()
-                        if r and batch[1] and batch[1].pos then
-                            r.CFrame = CFrame.new(batch[1].pos + Vector3.new(0, 4, 0))
-                            task.wait(0.05)
-                        end
-                        for _, e in ipairs(batch) do
-                            if e.obj and e.obj.Parent then
-                                collectNear(e.obj)
-                                Farm.Total = Farm.Total + 1
-                            end
-                        end
-                        if FarmStatus then
-                            pcall(function()
-                                FarmStatus.Text = ("Собрано %d / bp %d"):format(Farm.Total, countTools())
-                                FarmStatus.TextColor3 = C.green
-                            end)
-                        end
-                        task.wait(Farm.Delay)
-                        i = i + Farm.BurstSize
-                    end
-                else
-                    for _, e in ipairs(found) do
-                        if not Farm.Auto then break end
-                        if isBpFull() then stopFarm("Рюкзак полон"); break end
-                        if e.obj and e.obj.Parent then
-                            AntiBan.wait()
-                            local ok3
-                            if e.dist <= 15 then ok3 = collectNear(e.obj) else ok3 = tpHarvest(e) end
-                            if ok3 then Farm.Total = Farm.Total + 1 end
-                            task.wait(Farm.Delay)
-                        end
-                    end
-                end
-                if FarmStatus then
-                    pcall(function()
-                        FarmStatus.Text = ("Цикл: %d / bp %d"):format(Farm.Total, countTools())
-                        FarmStatus.TextColor3 = C.green
-                    end)
-                end
-                task.wait(0.3)
-            end
-        end
-    end)
-end
-
--- Giant
-local function scaleModel(obj, factor)
-    if not obj then return false end
-    if obj:IsA("Model") then
-        local hum = obj:FindFirstChildOfClass("Humanoid")
-        if hum and hum.ScaleTo then
-            pcall(function() hum:ScaleTo(factor) end)
-            return true
-        end
-        for _, part in ipairs(obj:GetDescendants()) do
-            if part:IsA("BasePart") then
-                pcall(function() part.Size = part.Size * factor end)
-                local mesh = part:FindFirstChild("Mesh")
-                if mesh and mesh:IsA("SpecialMesh") then
-                    pcall(function() mesh.Scale = mesh.Scale * factor end)
-                end
-            end
-        end
-        return true
-    end
-    if obj:IsA("Tool") then
-        for _, part in ipairs(obj:GetDescendants()) do
-            if part:IsA("BasePart") then
-                pcall(function() part.Size = part.Size * factor end)
-                local mesh = part:FindFirstChild("Mesh")
-                if mesh and mesh:IsA("SpecialMesh") then
-                    pcall(function() mesh.Scale = mesh.Scale * factor end)
-                end
-            end
-        end
-        return true
-    end
-    return false
-end
-
-local function makeRare(obj)
-    if not obj then return false end
-    local changed = false
-    for _, attr in ipairs(Giant.RareAttrs) do
-        local ok2, v = pcall(function() return obj:GetAttribute(attr) end)
-        if ok2 and v ~= nil then
-            if type(v) == "number" then
-                pcall(function() obj:SetAttribute(attr, 9999) end)
-                changed = true
-            elseif type(v) == "string" then
-                pcall(function() obj:SetAttribute(attr, "LEGENDARY") end)
-                changed = true
-            end
-        end
-    end
-    for _, d in ipairs(obj:GetDescendants()) do
-        if d:IsA("NumberValue") or d:IsA("IntValue") then
-            local ln = string.lower(d.Name)
-            if ln:find("rarity") or ln:find("tier") or ln:find("power") or ln:find("level") then
-                pcall(function() d.Value = 9999 end)
-                changed = true
-            end
-        elseif d:IsA("StringValue") then
-            local ln = string.lower(d.Name)
-            if ln:find("rarity") or ln:find("tier") then
-                pcall(function() d.Value = "LEGENDARY" end)
-                changed = true
-            end
-        elseif d:IsA("BoolValue") then
-            local ln = string.lower(d.Name)
-            if ln:find("rare") or ln:find("legend") or ln:find("mythic") or ln:find("god") then
-                pcall(function() d.Value = true end)
-                changed = true
-            end
-        end
-    end
-    local nameLower = string.lower(obj.Name)
-    for _, kw in ipairs({"common","uncommon","rare","epic","legendary","mythic","secret"}) do
-        if string.find(nameLower, kw, 1, true) then
-            local newName = obj.Name:gsub("(?i)"..kw, "Legendary")
-            pcall(function() obj.Name = newName end)
-            changed = true
-            break
-        end
-    end
-    return changed
-end
-
-local function processPet(tool)
-    if not tool or not tool:IsA("Tool") then return end
-    if Giant.Known[tool] then return end
-    Giant.Known[tool] = true
-    task.wait(0.5)
-    if Giant.ScaleFactor ~= 1 then
-        scaleModel(tool, Giant.ScaleFactor)
-        for _, d in ipairs(tool:GetDescendants()) do
-            if d:IsA("Model") then scaleModel(d, Giant.ScaleFactor) end
-        end
-    end
-    if Giant.MakeRare then makeRare(tool) end
-    if Giant.RenamePrefix and Giant.RenamePrefix ~= "" then
-        pcall(function() tool.Name = Giant.RenamePrefix.."_"..randName(tool.Name:sub(1, 3)) end)
-    end
-    print("[Giant] Processed: "..tool.Name)
-end
-
-local function startGiantHook()
-    if Giant.Conn then return end
-    local bp = getBP()
-    if bp then
-        for _, c in ipairs(bp:GetChildren()) do
-            if c:IsA("Tool") then Giant.Known[c] = true end
-        end
-        Giant.Conn = bp.ChildAdded:Connect(function(child)
-            if Giant.Enabled and child:IsA("Tool") then
-                task.spawn(function() processPet(child) end)
-            end
-        end)
-    end
-end
-
--- ESP helpers
+-- ESP
 local espFolder
 local function getEspFolder()
     if espFolder and espFolder.Parent then return espFolder end
@@ -804,55 +499,504 @@ local function espLoop()
 end
 RunService.RenderStepped:Connect(function() if S.ESP.on then pcall(espLoop) end end)
 
--- Combat helpers
-local function getClosest(fov, part, predict)
-    fov = fov or 200; part = part or "Head"; predict = predict or 0
-    local cam = WS.CurrentCamera
-    if not cam then return nil end
-    local center = Vector2.new(cam.ViewportSize.X/2, cam.ViewportSize.Y/2)
-    local closest, dist = nil, fov
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LP and p.Character then
-            local t = p.Character:FindFirstChild(part) or p.Character:FindFirstChild("HumanoidRootPart")
-            if t then
-                local pos = t.Position
-                if predict > 0 then
-                    local vel = t.AssemblyLinearVelocity
-                    pos = pos + vel * predict
-                end
-                local s, on = cam:WorldToViewportPoint(pos)
-                if on then
-                    local d = (Vector2.new(s.X, s.Y) - center).Magnitude
-                    if d < dist then closest = {part = t, pos = pos}; dist = d end
+-- FARM
+local Farm = {
+    Found = {}, Auto = false, Thread = nil, Range = 250,
+    MyOnly = true, RipeOnly = true,
+    UsePrompt = true, UseClick = true, UseTouch = true,
+    Delay = 0.08, FastMode = false, BurstSize = 5,
+    StopWhenFull = true, MaxTools = 250, StopAfterEmpty = 5,
+    Total = 0, EmptyCycles = 0, Failed = 0,
+    cacheTime = 0, cacheTTL = 1.0,
+    kw = {"apple","orange","banana","carrot","tomato","corn","pumpkin","strawberry","blueberry",
+        "watermelon","pineapple","grape","cherry","peach","pear","lemon","lime","mango","coconut",
+        "pepper","onion","potato","cabbage","broccoli","wheat","rice","bean","melon","kiwi",
+        "cucumber","raspberry","cranberry","fruit","berry","crop","harvest","cane","mushroom",
+        "sunflower","tulip","rose","flower","plant","tree","bush","vine"},
+}
+
+local function getRealMaxTools()
+    local bp = getBP()
+    if bp then
+        local cap = bp:GetAttribute("Capacity") or bp:GetAttribute("MaxSlots") or bp:GetAttribute("MaxCapacity") or bp:GetAttribute("Slots")
+        if type(cap) == "number" and cap > 0 then return cap end
+        for _, d in ipairs(bp:GetDescendants()) do
+            if d:IsA("IntValue") or d:IsA("NumberValue") then
+                local ln = string.lower(d.Name)
+                if ln:find("max") or ln:find("cap") or ln:find("slot") then return math.floor(d.Value) end
+            end
+        end
+    end
+    return Farm.MaxTools
+end
+
+local function isBpFull()
+    if not Farm.StopWhenFull then return false, countTools(), getRealMaxTools() end
+    local cnt = countTools()
+    local mx = getRealMaxTools()
+    return cnt >= mx, cnt, mx
+end
+
+local function isFruit(o)
+    local ln = string.lower(o.Name)
+    for _, k in ipairs(Farm.kw) do if string.find(ln, k, 1, true) then return true end end
+    for _, d in ipairs(o:GetDescendants()) do
+        if d:IsA("ProximityPrompt") then
+            local at = string.lower(d.ActionText or "")
+            if at:find("harvest") or at:find("collect") or at:find("pick") or at:find("gather") then return true end
+        end
+    end
+    return false
+end
+
+local function isRipe(o)
+    local hasPrompt = false
+    local enabledPrompt = nil
+    local promptText = ""
+    for _, d in ipairs(o:GetDescendants()) do
+        if d:IsA("ProximityPrompt") then
+            hasPrompt = true
+            promptText = (d.ActionText or ""):lower()
+            if d.Enabled then enabledPrompt = true
+            elseif enabledPrompt == nil then enabledPrompt = false end
+        end
+    end
+    if hasPrompt then
+        if enabledPrompt == false then return false, "prompt_disabled" end
+        if promptText:find("plant") or promptText:find("water") or promptText:find("grow") or promptText:find("wait") then
+            return false, "prompt_notready"
+        end
+        return true, "prompt_enabled"
+    end
+    for _, a in ipairs({"Ripe","IsRipe","Ready","Grown","Mature","Harvestable","CanHarvest","GrownUp","Finished","ReadyToHarvest"}) do
+        local ok2, v = pcall(function() return o:GetAttribute(a) end)
+        if ok2 and v ~= nil then
+            if type(v) == "boolean" then return v, "attr_"..a end
+            if type(v) == "number" then return v >= 1, "attr_num_"..a end
+        end
+    end
+    for _, a in ipairs({"Seed","IsSeed","Sprout","Growing","Wet","Young"}) do
+        local ok2, v = pcall(function() return o:GetAttribute(a) end)
+        if ok2 and v == true then return false, "attr_unripe_"..a end
+    end
+    for _, d in ipairs(o:GetDescendants()) do
+        local dnl = string.lower(d.Name)
+        if d:IsA("BoolValue") and (dnl:find("ripe") or dnl:find("ready") or dnl:find("grown") or dnl:find("harvest")) then
+            return d.Value, "bool_"..d.Name
+        end
+        if (d:IsA("NumberValue") or d:IsA("IntValue")) and (dnl:find("growth") or dnl:find("stage") or dnl:find("level")) then
+            if d.Value >= 5 then return true, "num_ripe="..d.Value end
+            if d.Value <= 1 then return false, "num_unripe="..d.Value end
+        end
+        if d:IsA("StringValue") and (dnl:find("stage") or dnl:find("state")) then
+            local vl = string.lower(d.Value)
+            if vl == "ripe" or vl == "ready" or vl == "mature" or vl == "grown" or vl == "harvest" then
+                return true, "str_ripe="..vl
+            end
+            if vl == "seed" or vl == "sprout" or vl == "growing" or vl == "planted" then
+                return false, "str_unripe="..vl
+            end
+        end
+    end
+    for _, d in ipairs(o:GetDescendants()) do
+        if d:IsA("BillboardGui") then
+            for _, t in ipairs(d:GetDescendants()) do
+                if t:IsA("TextLabel") or t:IsA("TextButton") then
+                    local tl = string.lower(t.Text or "")
+                    if tl:find("ripe") or tl:find("ready") or tl:find("harvest") then return true, "billboard_ready" end
+                    if tl:find("seed") or tl:find("sprout") or tl:find("growing") or tl:find("wait") then return false, "billboard_unripe" end
                 end
             end
         end
     end
-    return closest
+    local ln = string.lower(o.Name)
+    for _, k in ipairs({"unripe","seed","sprout","tiny","young","baby","growing","wet","planted"}) do
+        if string.find(ln, k, 1, true) then return false, "name_unripe_"..k end
+    end
+    for _, k in ipairs({"ripe","ready","mature","grown","harvest","full"}) do
+        if string.find(ln, k, 1, true) then return true, "name_ripe_"..k end
+    end
+    return nil, "unknown"
 end
 
-local function findPlayer(name)
-    for _, p in ipairs(Players:GetPlayers()) do if p.Name:lower() == name:lower() then return p end end
+local function isMyGarden(o, myPos)
+    local anc = o
+    while anc and anc ~= WS do
+        local al = string.lower(anc.Name)
+        if string.find(al, string.lower(LP.Name), 1, true) then return true end
+        if string.find(al, string.lower(LP.DisplayName), 1, true) then return true end
+        if al:find("plot") or al:find("garden") or al:find("base") or al:find("farm") then
+            local op = objPos(o)
+            if op and myPos and (op - myPos).Magnitude <= Farm.Range then return true end
+        end
+        anc = anc.Parent
+    end
+    local op = objPos(o)
+    return op and myPos and (op - myPos).Magnitude <= Farm.Range
 end
 
-local function tpPlayer(name) local p = findPlayer(name); if not p or not p.Character then return end local tr = p.Character:FindFirstChild("HumanoidRootPart"); local r = getRoot(); if tr and r then r.CFrame = CFrame.new(tr.Position + Vector3.new(0,3,0)); notify("TP "..p.Name, C.green) end end
-local function freezePlayer(name) local p = findPlayer(name); if not p or not p.Character then return end local tr = p.Character:FindFirstChild("HumanoidRootPart"); if tr then tr.Anchored = true; notify("Freeze "..p.Name, C.cyan); task.delay(2, function() if tr and tr.Parent then tr.Anchored = false end end) end end
-local function flingPlayer(name) local p = findPlayer(name); if not p or not p.Character then return end local tr = p.Character:FindFirstChild("HumanoidRootPart"); if not tr then return end local bv = Instance.new("BodyAngularVelocity"); bv.AngularVelocity = Vector3.new(1e5,1e5,1e5); bv.MaxTorque = Vector3.new(1e6,1e6,1e6); bv.Parent = tr; task.delay(3, function() pcall(function() bv:Destroy() end) end); notify("Fling "..p.Name, C.red) end
-local function spectate(name) local p = findPlayer(name); if not p or not p.Character then return end local tr = p.Character:FindFirstChild("HumanoidRootPart") or p.Character:FindFirstChild("Head"); if tr then WS.CurrentCamera.CameraSubject = tr; notify("Spectate "..p.Name, C.cyan) end end
-local function stopSpectate() local h = getHum(); if h then WS.CurrentCamera.CameraSubject = h end; notify("Spectate off", C.dim) end
+local function scanFarm(force)
+    local now = tick()
+    if not force and (now - Farm.cacheTime) < Farm.cacheTTL and #Farm.Found > 0 then
+        return Farm.Found
+    end
+    Farm.Found = {}
+    local r = getRoot(); if not r then return Farm.Found end
+    local myPos = r.Position
+    local seen = {}
+    for _, o in ipairs(WS:GetDescendants()) do
+        if (not LP.Character or not o:IsDescendantOf(LP.Character)) and not seen[o] then
+            if (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and isFruit(o) then
+                local pos = objPos(o)
+                if pos then
+                    local dist = (pos - myPos).Magnitude
+                    if dist <= Farm.Range then
+                        if not Farm.MyOnly or isMyGarden(o, myPos) then
+                            local ripe, reason = isRipe(o)
+                            local should
+                            if Farm.RipeOnly then should = (ripe == true) else should = true end
+                            if should then
+                                seen[o] = true
+                                table.insert(Farm.Found, {obj=o, pos=pos, dist=dist, name=o.Name, ripe=ripe, reason=reason})
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(Farm.Found, function(a,b) return a.dist < b.dist end)
+    Farm.cacheTime = now
+    return Farm.Found
+end
 
--- Build tabs
+local function firePrompt(o)
+    local fired = false
+    for _, d in ipairs(o:GetDescendants()) do
+        if d:IsA("ProximityPrompt") and d.Enabled then
+            pcall(function()
+                d:InputHoldBegin()
+                if (d.HoldDuration or 0) > 0 then task.wait(d.HoldDuration) end
+                d:InputHoldEnd()
+            end)
+            fired = true
+        end
+    end
+    return fired
+end
+
+local function fireClick(o)
+    local fired = false
+    for _, d in ipairs(o:GetDescendants()) do
+        if d:IsA("ClickDetector") and d.Enabled then
+            pcall(function() fireclickdetector(d) end)
+            fired = true
+        end
+    end
+    return fired
+end
+
+local function fireTouch(o)
+    local r = getRoot(); if not r then return false end
+    local part = o:IsA("BasePart") and o or (o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart"))
+    if not part then return false end
+    pcall(function()
+        firetouchinterest(r, part, 0)
+        task.wait(0.02)
+        firetouchinterest(r, part, 1)
+    end)
+    return true
+end
+
+local function tryCollect(e)
+    if not e or not e.obj or not e.obj.Parent then return false end
+    local before = countTools()
+    if Farm.UsePrompt then firePrompt(e.obj) end
+    if Farm.UseClick then fireClick(e.obj) end
+    if Farm.UseTouch then fireTouch(e.obj) end
+    task.wait(0.15)
+    local after = countTools()
+    if after > before then return true end
+    if e.obj and e.obj.Parent then
+        fireTouch(e.obj)
+        task.wait(0.1)
+        after = countTools()
+        if after > before then return true end
+    end
+    return false
+end
+
+local function tpAndCollect(e)
+    if not e or not e.obj or not e.obj.Parent then return false end
+    local r = getRoot(); if not r then return false end
+    local pos = objPos(e.obj); if not pos then return false end
+    r.CFrame = CFrame.new(pos + Vector3.new(0, 4, 0))
+    task.wait(Farm.FastMode and 0.03 or 0.08)
+    return tryCollect(e)
+end
+
+local FarmStatus, FarmStopBtn
+local function stopFarm(reason)
+    Farm.Auto = false
+    if Farm.Thread then pcall(task.cancel, Farm.Thread); Farm.Thread = nil end
+    if FarmStatus then
+        pcall(function()
+            FarmStatus.Text = "СТОП: "..(reason or "manual")
+            FarmStatus.TextColor3 = C.red
+        end)
+    end
+    if FarmStopBtn then
+        pcall(function()
+            FarmStopBtn.Text = "🛑 СТОП (не активно)"
+            FarmStopBtn.BackgroundColor3 = C.card2
+        end)
+    end
+end
+
+local function startFarm()
+    if Farm.Thread then return end
+    Farm.Auto = true
+    Farm.Total = 0
+    Farm.EmptyCycles = 0
+    Farm.Failed = 0
+    if FarmStatus then FarmStatus.Text = "AUTO ON"; FarmStatus.TextColor3 = C.green end
+    if FarmStopBtn then FarmStopBtn.Text = "🛑 СТОП (ACTIVE)"; FarmStopBtn.BackgroundColor3 = C.red end
+
+    Farm.Thread = task.spawn(function()
+        while Farm.Auto do
+            local full, cnt, mx = isBpFull()
+            if full then stopFarm(("Рюкзак %d/%d"):format(cnt, mx)); break end
+
+            local found = scanFarm(true)
+            if #found == 0 then
+                Farm.EmptyCycles = Farm.EmptyCycles + 1
+                if FarmStatus then
+                    pcall(function()
+                        FarmStatus.Text = ("Пусто %d/%d | BP %d/%d"):format(Farm.EmptyCycles, Farm.StopAfterEmpty, cnt, mx)
+                        FarmStatus.TextColor3 = C.gold
+                    end)
+                end
+                if Farm.EmptyCycles >= Farm.StopAfterEmpty then
+                    stopFarm("Нет фруктов"); break
+                end
+                task.wait(1.5)
+            else
+                Farm.EmptyCycles = 0
+                local collected = 0
+
+                if Farm.FastMode and Farm.BurstSize > 1 then
+                    local i = 1
+                    while i <= #found and Farm.Auto do
+                        local full2 = isBpFull()
+                        if full2 then stopFarm("BP полон"); break end
+                        local batch = {}
+                        local j = i
+                        while j <= math.min(i + Farm.BurstSize - 1, #found) do
+                            table.insert(batch, found[j]); j = j + 1
+                        end
+                        local r = getRoot()
+                        if r and batch[1] and batch[1].pos then
+                            r.CFrame = CFrame.new(batch[1].pos + Vector3.new(0, 4, 0))
+                            task.wait(0.04)
+                        end
+                        for _, e in ipairs(batch) do
+                            if e.obj and e.obj.Parent then
+                                if tryCollect(e) then collected = collected + 1
+                                else Farm.Failed = Farm.Failed + 1 end
+                            end
+                        end
+                        Farm.Total = Farm.Total + collected
+                        if FarmStatus then
+                            pcall(function()
+                                local _, c2, m2 = isBpFull()
+                                FarmStatus.Text = ("Собрано %d | BP %d/%d | fail %d"):format(Farm.Total, c2, m2, Farm.Failed)
+                                FarmStatus.TextColor3 = C.green
+                            end)
+                        end
+                        task.wait(Farm.Delay)
+                        i = i + Farm.BurstSize
+                    end
+                else
+                    for _, e in ipairs(found) do
+                        if not Farm.Auto then break end
+                        local full2 = isBpFull()
+                        if full2 then stopFarm("BP полон"); break end
+                        if e.obj and e.obj.Parent then
+                            AntiBan.wait()
+                            local ok3
+                            if e.dist <= 20 then ok3 = tryCollect(e) else ok3 = tpAndCollect(e) end
+                            if ok3 then collected = collected + 1; Farm.Total = Farm.Total + 1
+                            else Farm.Failed = Farm.Failed + 1 end
+                            if FarmStatus then
+                                pcall(function()
+                                    local _, c2, m2 = isBpFull()
+                                    FarmStatus.Text = ("%d/%d | BP %d/%d | fail %d"):format(collected, #found, c2, m2, Farm.Failed)
+                                    FarmStatus.TextColor3 = C.green
+                                end)
+                            end
+                            task.wait(Farm.Delay)
+                        end
+                    end
+                end
+                if FarmStatus then
+                    pcall(function()
+                        local _, c2, m2 = isBpFull()
+                        FarmStatus.Text = ("Цикл: +%d | всего %d | BP %d/%d"):format(collected, Farm.Total, c2, m2)
+                    end)
+                end
+                task.wait(0.3)
+            end
+        end
+    end)
+end
+
+-- GIANT PETS
+local Giant = {
+    Enabled = false, ScaleFactor = 5, MakeRare = true,
+    RenamePrefix = "XXL", Conn = nil, Known = {},
+    RareAttrs = {"Rarity","Rare","IsRare","Tier","Rank","Power","Multiplier"},
+}
+local function isPet(obj)
+    if not obj then return false end
+    local ln = string.lower(obj.Name)
+    for _, k in ipairs({"pet","egg","dragon","unicorn","phoenix","slime","cat","dog",
+        "bird","fish","monster","animal","creature","beast","mob","chick"}) do
+        if string.find(ln, k, 1, true) then return true end
+    end
+    if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") then return true end
+    if obj:IsA("Tool") then
+        for _, d in ipairs(obj:GetDescendants()) do
+            if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") then return true end
+        end
+    end
+    return false
+end
+local function scalePet(obj, factor)
+    if not obj or factor == 1 then return false, "no factor" end
+    local beforeSize = 0
+    for _, p in ipairs(obj:GetDescendants()) do
+        if p:IsA("BasePart") then beforeSize = beforeSize + p.Size.X + p.Size.Y + p.Size.Z end
+    end
+    local method = "none"
+    local hum = obj:FindFirstChildOfClass("Humanoid")
+    if not hum and obj:IsA("Tool") then
+        for _, d in ipairs(obj:GetDescendants()) do
+            if d:IsA("Humanoid") then hum = d; break end
+        end
+    end
+    if hum and hum.ScaleTo then
+        local ok2 = pcall(function() hum:ScaleTo(factor) end)
+        if ok2 then method = "Humanoid:ScaleTo" end
+    end
+    if method == "none" then
+        for _, p in ipairs(obj:GetDescendants()) do
+            if p:IsA("BasePart") then
+                pcall(function() p.Size = p.Size * factor end)
+                local mesh = p:FindFirstChild("Mesh")
+                if mesh and mesh:IsA("SpecialMesh") then
+                    pcall(function() mesh.Scale = mesh.Scale * factor end)
+                end
+            end
+        end
+        method = "Size*factor"
+    end
+    local afterSize = 0
+    for _, p in ipairs(obj:GetDescendants()) do
+        if p:IsA("BasePart") then afterSize = afterSize + p.Size.X + p.Size.Y + p.Size.Z end
+    end
+    if afterSize <= beforeSize * 1.1 then return false, "no change" end
+    return true, method
+end
+local function makeRare(obj)
+    if not obj then return false end
+    local changed = false
+    for _, attr in ipairs(Giant.RareAttrs) do
+        local ok2, v = pcall(function() return obj:GetAttribute(attr) end)
+        if ok2 and v ~= nil then
+            if type(v) == "number" then pcall(function() obj:SetAttribute(attr, 9999) end); changed = true
+            elseif type(v) == "string" then pcall(function() obj:SetAttribute(attr, "LEGENDARY") end); changed = true end
+        end
+    end
+    for _, d in ipairs(obj:GetDescendants()) do
+        if d:IsA("NumberValue") or d:IsA("IntValue") then
+            local ln = string.lower(d.Name)
+            if ln:find("rarity") or ln:find("tier") or ln:find("power") or ln:find("level") then
+                pcall(function() d.Value = 9999 end); changed = true
+            end
+        elseif d:IsA("StringValue") then
+            local ln = string.lower(d.Name)
+            if ln:find("rarity") or ln:find("tier") then
+                pcall(function() d.Value = "LEGENDARY" end); changed = true
+            end
+        elseif d:IsA("BoolValue") then
+            local ln = string.lower(d.Name)
+            if ln:find("rare") or ln:find("legend") or ln:find("mythic") or ln:find("god") then
+                pcall(function() d.Value = true end); changed = true
+            end
+        end
+    end
+    return changed
+end
+local function processPet(tool)
+    if not tool or not tool:IsA("Tool") then return false, "not tool" end
+    if Giant.Known[tool] then return false, "known" end
+    Giant.Known[tool] = true
+    if not isPet(tool) then return false, "not pet" end
+    task.wait(0.3)
+    local ok2, method = scalePet(tool, Giant.ScaleFactor)
+    if Giant.MakeRare then makeRare(tool) end
+    if Giant.RenamePrefix and Giant.RenamePrefix ~= "" then
+        pcall(function() tool.Name = Giant.RenamePrefix.."_"..randName(tool.Name:sub(1, 3)) end)
+    end
+    print("[Giant] "..tool.Name.." → "..(ok2 and method or ("FAIL: "..method)))
+    return ok2, method
+end
+local function startGiantHook()
+    if Giant.Conn then return end
+    local bp = getBP()
+    if bp then
+        for _, c in ipairs(bp:GetChildren()) do if c:IsA("Tool") then Giant.Known[c] = true end end
+        Giant.Conn = bp.ChildAdded:Connect(function(child)
+            if Giant.Enabled and child:IsA("Tool") then
+                task.spawn(function() processPet(child) end)
+            end
+        end)
+    end
+end
+local function stopGiantHook() if Giant.Conn then Giant.Conn:Disconnect(); Giant.Conn = nil end end
+
+-- STEAL (eggs world)
+local Steal = { Found = {}, Range = 500, Auto = false, Thread = nil,
+    kw = {"egg","pet","monster","animal","creature","dragon","unicorn","phoenix","slime","chick","mob"} }
+local function isEgg(o)
+    local ln = string.lower(o.Name)
+    for _, k in ipairs(Steal.kw) do if string.find(ln, k, 1, true) then return true end end
+    return false
+end
+local function scanEggs()
+    Steal.Found = {}
+    local r = getRoot(); if not r then return end
+    for _, o in ipairs(WS:GetDescendants()) do
+        if (not LP.Character or not o:IsDescendantOf(LP.Character)) and (o:IsA("Model") or o:IsA("Tool") or o:IsA("BasePart")) and isEgg(o) then
+            local p = objPos(o)
+            if p then table.insert(Steal.Found, {obj=o, pos=p, dist=(r.Position-p).Magnitude, name=o.Name}) end
+        end
+    end
+    table.sort(Steal.Found, function(a,b) return a.dist < b.dist end)
+end
+
+-- TABS
 local Tab = {
-    AntiBan=addTab("Anti-Ban","🛡",1), Farm=addTab("Farm","🌾",2), Giant=addTab("Giant Pets","🐾",3),
-    Steal=addTab("Steal","🥚",4), Players=addTab("Players","P",5), Combat=addTab("Combat","⚔",6),
-    ESP=addTab("ESP","👁",7), Move=addTab("Move","M",8), Visual=addTab("Visual","🎨",9),
-    Protect=addTab("Protect","🔒",10), Weapon=addTab("Weapon","🔫",11), Mass=addTab("Mass","💥",12),
-    Server=addTab("Server","🌐",13), Util=addTab("Util","🔧",14), Dupe=addTab("Dupe","D",15),
-    Data=addTab("Data","📊",16),
+    AntiBan=addTab("Anti-Ban","🛡",1), Farm=addTab("Farm","🌾",2), Giant=addTab("Giant","🐾",3),
+    Steal=addTab("Steal","🥚",4), EggDupe=addTab("Egg Dupe","🥚",5), Players=addTab("Players","P",6),
+    Combat=addTab("Combat","⚔",7), ESP=addTab("ESP","👁",8), Move=addTab("Move","M",9),
+    Visual=addTab("Visual","🎨",10), Protect=addTab("Protect","🔒",11), Weapon=addTab("Weapon","🔫",12),
+    Mass=addTab("Mass","💥",13), Server=addTab("Server","🌐",14), Util=addTab("Util","🔧",15),
+    Dupe=addTab("Dupe","D",16), Data=addTab("Data","📊",17),
 }
 
--- ═════════ ANTIBAN ═════════
-section(Tab.AntiBan, "Kill Switch", 1)
+-- ANTIBAN
+section(Tab.AntiBan, "Kill Switch — вырубает ВСЁ", 1)
 button(Tab.AntiBan, "🛑 ВСЁ ВЫКЛЮЧИТЬ", C.red, function()
     for _, st in pairs(S) do
         if type(st) == "table" then
@@ -863,21 +1007,18 @@ button(Tab.AntiBan, "🛑 ВСЁ ВЫКЛЮЧИТЬ", C.red, function()
             if st.on ~= nil then st.on = false end
         end
     end
-    pcall(clearESP)
-    stopFarm("kill switch")
-    notify("🛑 ВСЁ OFF", C.red)
-end, 2)
-section(Tab.AntiBan, "Stealth", 3)
-toggle(Tab.AntiBan, "Stealth ON", false, function(on) AntiBan.Stealth.on = on; notify(on and "Stealth ON" or "Stealth OFF", on and C.cyan or C.red) end, 4)
+    pcall(clearESP); stopFarm("kill switch"); stopGiantHook()
+    notify("🛑 ВСЁ ВЫКЛЮЧЕНО", C.red)
+end, 2, 34)
+section(Tab.AntiBan, "Stealth Mode", 3)
+toggle(Tab.AntiBan, "Stealth ON (замедление)", false, function(on) AntiBan.Stealth.on = on end, 4)
 slider(Tab.AntiBan, "Factor x1-x10", 1, 10, 3, function(v) AntiBan.Stealth.factor = v end, 5)
-section(Tab.AntiBan, "Rate Limiter", 6)
-toggle(Tab.AntiBan, "Rate Limit ON", false, function(on) AntiBan.RateLimit.on = on end, 7)
-slider(Tab.AntiBan, "Max calls/sec", 5, 100, 20, function(v) AntiBan.RateLimit.maxPerSec = v end, 8)
-section(Tab.AntiBan, "Self-Check", 9)
+slider(Tab.AntiBan, "Jitter %", 0, 100, 30, function(v) AntiBan.Stealth.jitter = v/100 end, 6)
+section(Tab.AntiBan, "Self-Check", 7)
 local chkLbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 110), BackgroundColor3 = C.card,
     BorderSizePixel = 0, Text = "Проверить", TextColor3 = C.dim, Font = Enum.Font.Code, TextSize = 9,
     TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
-    LayoutOrder = 10, ZIndex = 4 }, Tab.AntiBan)
+    LayoutOrder = 8, ZIndex = 4 }, Tab.AntiBan)
 round(chkLbl, 6); stroke(chkLbl, C.border, 1); pad(chkLbl, 5)
 button(Tab.AntiBan, "🔍 Self-Check", C.gold, function()
     local flags = {}
@@ -890,123 +1031,144 @@ button(Tab.AntiBan, "🔍 Self-Check", C.gold, function()
     if r and r.Anchored then table.insert(flags, "⚠ Anchored") end
     if S.KillAura.on then table.insert(flags, "⚠ Kill Aura") end
     if S.Aimbot.on then table.insert(flags, "⚠ Aimbot") end
+    if S.SilentAim.on then table.insert(flags, "⚠ Silent Aim") end
     local cnt = 0
     for _, st in pairs(S) do if type(st)=="table" and st.on then cnt = cnt + 1 end end
-    if cnt > 5 then table.insert(flags, "⚠ Активно: "..cnt) end
+    if cnt > 5 then table.insert(flags, "⚠ Активно модулей: "..cnt) end
     if #flags == 0 then chkLbl.Text = "✅ Чисто"; chkLbl.TextColor3 = C.green
     else chkLbl.Text = table.concat(flags, "\n"); chkLbl.TextColor3 = C.gold end
-end, 11)
+end, 9)
 
--- ═════════ FARM ═════════
-section(Tab.Farm, "Настройки", 1)
-toggle(Tab.Farm, "Только мой сад", true, function(on) Farm.MyOnly = on end, 2)
-toggle(Tab.Farm, "Только зрелые", true, function(on) Farm.RipeOnly = on end, 3)
-toggle(Tab.Farm, "Стоп при полном BP", true, function(on) Farm.StopWhenFull = on end, 4)
-slider(Tab.Farm, "Макс Tool", 10, 200, 50, function(v) Farm.MaxTools = math.floor(v) end, 5)
-section(Tab.Farm, "Методы", 6)
-toggle(Tab.Farm, "ProximityPrompt", true, function(on) Farm.UsePrompt = on end, 7)
-toggle(Tab.Farm, "ClickDetector", true, function(on) Farm.UseClick = on end, 8)
-toggle(Tab.Farm, "Touch", true, function(on) Farm.UseTouch = on end, 9)
-section(Tab.Farm, "Скорость", 10)
-toggle(Tab.Farm, "⚡ FAST BURST", false, function(on) Farm.FastMode = on; Farm.Delay = on and 0.02 or 0.05 end, 11)
-slider(Tab.Farm, "Burst size", 1, 20, 5, function(v) Farm.BurstSize = math.floor(v) end, 12)
-slider(Tab.Farm, "Delay x100", 1, 30, 2, function(v) Farm.Delay = v/100 end, 13)
-slider(Tab.Farm, "Радиус", 30, 500, 200, function(v) Farm.Range = v end, 14)
-section(Tab.Farm, "Управление", 15)
-FarmStatus = status(Tab.Farm, 16)
+-- FARM
+section(Tab.Farm, "Главное", 1)
+FarmStopBtn = button(Tab.Farm, "🛑 СТОП (не активно)", C.card2, function() stopFarm("кнопка") end, 2, 34)
+FarmStatus = status(Tab.Farm, 3)
+section(Tab.Farm, "Настройки", 4)
+toggle(Tab.Farm, "Только мой сад", true, function(on) Farm.MyOnly = on; Farm.cacheTime = 0 end, 5)
+toggle(Tab.Farm, "Только зрелые", true, function(on) Farm.RipeOnly = on; Farm.cacheTime = 0 end, 6)
+toggle(Tab.Farm, "Стоп при полном BP", true, function(on) Farm.StopWhenFull = on end, 7)
+slider(Tab.Farm, "Макс Tool (если нет атрибута)", 50, 500, 250, function(v) Farm.MaxTools = math.floor(v) end, 8)
+slider(Tab.Farm, "Радиус", 50, 500, 250, function(v) Farm.Range = v; Farm.cacheTime = 0 end, 9)
+slider(Tab.Farm, "Стоп пустых циклов", 1, 30, 5, function(v) Farm.StopAfterEmpty = math.floor(v) end, 10)
+section(Tab.Farm, "Методы", 11)
+toggle(Tab.Farm, "ProximityPrompt", true, function(on) Farm.UsePrompt = on end, 12)
+toggle(Tab.Farm, "ClickDetector", true, function(on) Farm.UseClick = on end, 13)
+toggle(Tab.Farm, "Touch", true, function(on) Farm.UseTouch = on end, 14)
+section(Tab.Farm, "Скорость", 15)
+toggle(Tab.Farm, "⚡ FAST BURST", false, function(on) Farm.FastMode = on; Farm.Delay = on and 0.02 or 0.08 end, 16)
+slider(Tab.Farm, "Burst size", 1, 20, 5, function(v) Farm.BurstSize = math.floor(v) end, 17)
+slider(Tab.Farm, "Delay x100", 1, 30, 2, function(v) Farm.Delay = v/100 end, 18)
+section(Tab.Farm, "Действия", 19)
 button(Tab.Farm, "🔍 Сканировать", C.accent, function()
-    local f = scanFarm()
+    local f = scanFarm(true)
     local ripeN = 0
     for _, e in ipairs(f) do if e.ripe == true then ripeN = ripeN + 1 end end
     FarmStatus.Text = ("Найдено %d / зрелых %d"):format(#f, ripeN)
     FarmStatus.TextColor3 = #f > 0 and C.green or C.gold
-    for i, e in ipairs(f) do
-        if i > 15 then break end
-        print(("[Farm] %s | ripe=%s | %s"):format(e.name, tostring(e.ripe), e.reason))
-    end
-end, 17)
-button(Tab.Farm, "📊 Диагностика", C.gold, function()
+end, 20)
+button(Tab.Farm, "📊 Диагностика (F9)", C.gold, function()
     local r = getRoot(); if not r then return end
     local reasons = {}
     local cnt = 0
     for _, o in ipairs(WS:GetDescendants()) do
         if (o:IsA("Model") or o:IsA("BasePart")) and isFruit(o) and not (LP.Character and o:IsDescendantOf(LP.Character)) then
-            local pos = getObjPos(o)
+            local pos = objPos(o)
             if pos and (pos - r.Position).Magnitude <= Farm.Range then
                 local ripe, reason = isRipe(o)
                 cnt = cnt + 1
                 reasons[reason] = (reasons[reason] or 0) + 1
-                if cnt <= 20 then print(("[Diag] %s | %s | %s"):format(o.Name, tostring(ripe), reason)) end
+                if cnt <= 20 then print(("[FarmDiag] %s | %s | %s"):format(o.Name, tostring(ripe), reason)) end
             end
         end
     end
-    FarmStatus.Text = "Всего: "..cnt.." (см console)"
+    FarmStatus.Text = "Всего: "..cnt.." (F9)"
     FarmStatus.TextColor3 = C.cyan
-end, 18)
+    print("[FarmDiag] Итог:")
+    for reason, n in pairs(reasons) do print(("  %s: %d"):format(reason, n)) end
+end, 21)
 button(Tab.Farm, "🌾 Собрать сейчас", C.green, function()
-    local f = scanFarm()
+    local f = scanFarm(true)
     if #f == 0 then FarmStatus.Text = "Пусто"; return end
     FarmStatus.Text = "Старт: "..#f; FarmStatus.TextColor3 = C.cyan
     task.spawn(function()
-        local c = 0
+        local c, fail = 0, 0
         for _, e in ipairs(f) do
-            if not e.obj or not e.obj.Parent then continue end
-            if isBpFull() then FarmStatus.Text = "BP полон"; FarmStatus.TextColor3 = C.red; return end
-            local ok3
-            if e.dist <= 15 then ok3 = collectNear(e.obj) else ok3 = tpHarvest(e) end
-            if ok3 then c = c + 1 end
-            task.wait(Farm.Delay)
+            local full = isBpFull()
+            if full then FarmStatus.Text = "BP полон"; FarmStatus.TextColor3 = C.red; break end
+            if not e.obj or not e.obj.Parent then fail = fail + 1
+            else
+                local ok3
+                if e.dist <= 20 then ok3 = tryCollect(e) else ok3 = tpAndCollect(e) end
+                if ok3 then c = c + 1 else fail = fail + 1 end
+                task.wait(Farm.Delay)
+            end
         end
-        FarmStatus.Text = "Собрано: "..c; FarmStatus.TextColor3 = C.green
+        FarmStatus.Text = ("Собрано %d | fail %d"):format(c, fail)
+        FarmStatus.TextColor3 = c > 0 and C.green or C.gold
     end)
-end, 19)
+end, 22)
 toggle(Tab.Farm, "🔄 AUTO-COLLECT", false, function(on)
-    if on then startFarm(); FarmStatus.Text = "AUTO ON"; FarmStatus.TextColor3 = C.green
-    else stopFarm("manual") end
-end, 20)
-section(Tab.Farm, "Live", 21)
-local farmLive = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 44), BackgroundColor3 = C.card,
+    if on then startFarm() else stopFarm("toggle off") end
+end, 23)
+section(Tab.Farm, "Live", 24)
+local farmLive = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 50), BackgroundColor3 = C.card,
     BorderSizePixel = 0, Text = "", TextColor3 = C.text, Font = Enum.Font.Code, TextSize = 9,
     TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
-    TextWrapped = true, LayoutOrder = 22, ZIndex = 4 }, Tab.Farm)
+    TextWrapped = true, LayoutOrder = 25, ZIndex = 4 }, Tab.Farm)
 round(farmLive, 5); stroke(farmLive, C.border, 1); pad(farmLive, 5)
 task.spawn(function()
     while farmLive and farmLive.Parent do
         pcall(function()
-            farmLive.Text = ("BP: %d/%d\nFarm: %s | собрано %d\nПусто: %d/%d"):format(
-                countTools(), Farm.MaxTools, Farm.Auto and "ON" or "OFF", Farm.Total, Farm.EmptyCycles, Farm.StopAfterEmpty)
+            local cnt = countTools()
+            local mx = getRealMaxTools()
+            farmLive.Text = ("BP: %d/%d\nFarm: %s | собр %d | fail %d\nПусто: %d/%d"):format(
+                cnt, mx, Farm.Auto and "ON" or "OFF", Farm.Total, Farm.Failed, Farm.EmptyCycles, Farm.StopAfterEmpty)
         end)
         task.wait(1)
     end
 end)
 
--- ═════════ GIANT ═════════
+-- GIANT
 section(Tab.Giant, "Giant Pets", 1)
-toggle(Tab.Giant, "Giant Pets ON (ловлю новых)", false, function(on)
+toggle(Tab.Giant, "Giant Pets ON", false, function(on)
     Giant.Enabled = on
-    if on then
-        startGiantHook()
-        notify("Giant ON — новые питомцы XXL", C.pink)
-    end
+    if on then startGiantHook(); notify("Giant ON", C.pink) else stopGiantHook() end
 end, 2)
 toggle(Tab.Giant, "Сделать RARE", true, function(on) Giant.MakeRare = on end, 3)
-slider(Tab.Giant, "Scale factor x", 2, 20, 5, function(v) Giant.ScaleFactor = v end, 4)
+slider(Tab.Giant, "Scale × (2-20)", 2, 20, 5, function(v) Giant.ScaleFactor = v end, 4)
 section(Tab.Giant, "Действия", 5)
-button(Tab.Giant, "🧪 Скалировать ВСЁ в BP сейчас", C.pink, function()
+local giantLog = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 80), BackgroundColor3 = C.card,
+    BorderSizePixel = 0, Text = "Жду действий...", TextColor3 = C.dim, Font = Enum.Font.Code, TextSize = 9,
+    TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+    TextWrapped = true, LayoutOrder = 6, ZIndex = 4 }, Tab.Giant)
+round(giantLog, 5); stroke(giantLog, C.border, 1); pad(giantLog, 5)
+local giantLines = {}
+local function logGiant(msg, col)
+    table.insert(giantLines, 1, msg)
+    if #giantLines > 8 then table.remove(giantLines) end
+    pcall(function() giantLog.Text = table.concat(giantLines, "\n"); giantLog.TextColor3 = col or C.text end)
+end
+button(Tab.Giant, "🧪 Скалировать ВСЁ в BP", C.pink, function()
     local bp = getBP(); if not bp then return end
-    local n = 0
+    local scaled, failed, skipped = 0, 0, 0
+    giantLines = {}
     for _, c in ipairs(bp:GetChildren()) do
         if c:IsA("Tool") then
-            if scaleModel(c, Giant.ScaleFactor) then n = n + 1 end
-            if Giant.MakeRare then makeRare(c) end
+            if not isPet(c) then skipped = skipped + 1; logGiant("[SKIP] "..c.Name, C.dim)
+            else
+                local ok2, method = scalePet(c, Giant.ScaleFactor)
+                if Giant.MakeRare then makeRare(c) end
+                if ok2 then scaled = scaled + 1; logGiant("[OK] "..c.Name.." → "..method, C.green)
+                else failed = failed + 1; logGiant("[FAIL] "..c.Name.." — "..method, C.gold) end
+            end
         end
     end
-    notify("Скалировано: "..n, C.pink)
-end, 6)
-button(Tab.Giant, "🎨 Перекрасить всех в радужный", nil, function()
+    notify(("Scaled %d | fail %d | skip %d"):format(scaled, failed, skipped), scaled > 0 and C.pink or C.gold)
+end, 7, 30)
+button(Tab.Giant, "🎨 Радужный перекрас", nil, function()
     local bp = getBP(); if not bp then return end
     for _, c in ipairs(bp:GetChildren()) do
-        if c:IsA("Tool") then
+        if c:IsA("Tool") and isPet(c) then
             for _, p in ipairs(c:GetDescendants()) do
                 if p:IsA("BasePart") then
                     pcall(function()
@@ -1018,50 +1180,36 @@ button(Tab.Giant, "🎨 Перекрасить всех в радужный", ni
         end
     end
     notify("Перекрашено", C.gold)
-end, 7)
-button(Tab.Giant, "✨ Добавить ParticleEmitter + PointLight", C.cyan, function()
+end, 8)
+button(Tab.Giant, "✨ Particles + PointLight", C.cyan, function()
     local bp = getBP(); if not bp then return end
+    local n = 0
     for _, c in ipairs(bp:GetChildren()) do
-        if c:IsA("Tool") then
+        if c:IsA("Tool") and isPet(c) then
             for _, p in ipairs(c:GetDescendants()) do
-                if p:IsA("BasePart") and not p:FindFirstChild("GiantParticles") then
+                if p:IsA("BasePart") and not p:FindFirstChild("KGParticles") then
                     local emit = Instance.new("ParticleEmitter")
-                    emit.Name = "GiantParticles"
+                    emit.Name = "KGParticles"
                     emit.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-                    emit.Rate = 30
-                    emit.Lifetime = NumberRange.new(0.5, 1.5)
-                    emit.Speed = NumberRange.new(2, 5)
+                    emit.Rate = 20; emit.Lifetime = NumberRange.new(0.5, 1.5)
+                    emit.Speed = NumberRange.new(1, 3)
                     emit.Color = ColorSequence.new(Color3.fromRGB(255,215,0))
+                    emit.Size = NumberSequence.new(0.5)
                     emit.Parent = p
                     local light = Instance.new("PointLight")
-                    light.Brightness = 3
-                    light.Range = 15
-                    light.Color = Color3.fromRGB(255,215,0)
-                    light.Parent = p
+                    light.Brightness = 3; light.Range = 12
+                    light.Color = Color3.fromRGB(255,215,0); light.Parent = p
+                    n = n + 1
                 end
             end
         end
     end
-    notify("Particles + Light добавлены", C.cyan)
-end, 8)
+    notify("Добавлено: "..n, C.cyan)
+end, 9)
 
--- ═════════ STEAL ═════════
-section(Tab.Steal, "Steal Eggs", 1)
+-- STEAL
+section(Tab.Steal, "Сканер яиц в мире", 1)
 local stealLbl = status(Tab.Steal, 2)
-local Steal = { Found = {}, Range = 500, Auto = false, Thread = nil,
-    kw = {"egg","pet","monster","animal","creature","dragon","unicorn","phoenix","slime"} }
-local function isEgg(o) local ln = string.lower(o.Name); for _, k in ipairs(Steal.kw) do if string.find(ln, k, 1, true) then return true end end return false end
-local function scanEggs()
-    Steal.Found = {}
-    local r = getRoot(); if not r then return end
-    for _, o in ipairs(WS:GetDescendants()) do
-        if (not LP.Character or not o:IsDescendantOf(LP.Character)) and (o:IsA("Model") or o:IsA("Tool") or o:IsA("BasePart")) and isEgg(o) then
-            local p = getObjPos(o)
-            if p then table.insert(Steal.Found, {obj=o, pos=p, dist=(r.Position-p).Magnitude, name=o.Name}) end
-        end
-    end
-    table.sort(Steal.Found, function(a,b) return a.dist < b.dist end)
-end
 button(Tab.Steal, "🔍 Сканировать", C.accent, function()
     scanEggs()
     stealLbl.Text = "Найдено: "..#Steal.Found
@@ -1070,8 +1218,7 @@ end, 3)
 slider(Tab.Steal, "Range", 50, 2000, 500, function(v) Steal.Range = v end, 4)
 toggle(Tab.Steal, "🔄 AUTO STEAL", false, function(on)
     Steal.Auto = on
-    if on then
-        if Steal.Thread then return end
+    if on and not Steal.Thread then
         Steal.Thread = task.spawn(function()
             while Steal.Auto do
                 scanEggs()
@@ -1082,24 +1229,82 @@ toggle(Tab.Steal, "🔄 AUTO STEAL", false, function(on)
                         local r = getRoot()
                         if r then r.CFrame = CFrame.new(e.pos + Vector3.new(0,3,0)) end
                         task.wait(0.1)
-                        collectNear(e.obj)
+                        local fakeE = {obj=e.obj, dist=5}
+                        tryCollect(fakeE)
                         task.wait(0.15)
-                        done = true
-                        break
+                        done = true; break
                     end
                 end
                 if not done then task.wait(1) end
             end
         end)
-    else
-        if Steal.Thread then pcall(task.cancel, Steal.Thread); Steal.Thread = nil end
+    elseif not on and Steal.Thread then
+        pcall(task.cancel, Steal.Thread); Steal.Thread = nil
+    end
+end, 5)
+section(Tab.Steal, "Быстрые действия", 6)
+button(Tab.Steal, "TP ко всем + Grab", C.cyan, function()
+    scanEggs()
+    task.spawn(function()
+        for i, e in ipairs(Steal.Found) do
+            if e.obj and e.obj.Parent then
+                AntiBan.wait()
+                local r = getRoot()
+                if r then r.CFrame = CFrame.new(e.pos + Vector3.new(0,4,0)) end
+                task.wait(0.1)
+                tryCollect({obj=e.obj, dist=5})
+                task.wait(0.1)
+            end
+            if i % 5 == 0 then notify("TP+Grab "..i.."/"..#Steal.Found, C.cyan) end
+        end
+    end)
+end, 7)
+
+-- EGG DUPE (своих)
+section(Tab.EggDupe, "Дюп яиц/питомцев в BP", 1)
+local eggDupLbl = status(Tab.EggDupe, 2)
+button(Tab.EggDupe, "🔍 Сканировать BP", C.accent, function()
+    local bp = getBP(); if not bp then return end
+    local n = 0
+    for _, c in ipairs(bp:GetChildren()) do
+        if c:IsA("Tool") and isEgg(c) then n = n + 1 end
+    end
+    eggDupLbl.Text = "Питомцев/яиц в BP: "..n
+    eggDupLbl.TextColor3 = n > 0 and C.green or C.gold
+end, 3)
+button(Tab.EggDupe, "🧬 Дюпнуть ВСЁ в BP", C.green, function()
+    local bp = getBP(); if not bp then return end
+    local n = 0
+    for _, c in ipairs(bp:GetChildren()) do
+        if c:IsA("Tool") and isEgg(c) then
+            local ok2, cl = pcall(function() return c:Clone() end)
+            if ok2 and cl then
+                cl.Name = randName(c.Name:sub(1,3))
+                cl.Parent = bp
+                n = n + 1
+            end
+        end
+    end
+    notify("Склонировано: "..n, C.green)
+    eggDupLbl.Text = "Склонировано: "..n
+    eggDupLbl.TextColor3 = n > 0 and C.green or C.gold
+end, 4, 32)
+button(Tab.EggDupe, "🧬 Дюпнуть экипированного питомца", C.accent, function()
+    local h = getHeld()
+    if not h or not isEgg(h) then notify("В руке не питомец", C.gold); return end
+    local bp = getBP(); if not bp then return end
+    local ok2, cl = pcall(function() return h:Clone() end)
+    if ok2 and cl then
+        cl.Name = randName(h.Name:sub(1,3))
+        cl.Parent = bp
+        notify("Дюп: "..cl.Name, C.green)
     end
 end, 5)
 
--- ═════════ PLAYERS ═════════
+-- PLAYERS
 section(Tab.Players, "Игроки", 1)
 local playersLbl = status(Tab.Players, 2)
-local pScroll = mk("ScrollingFrame", { Size = UDim2.new(1, 0, 0, 220), BackgroundColor3 = C.card,
+local pScroll = mk("ScrollingFrame", { Size = UDim2.new(1, 0, 0, 240), BackgroundColor3 = C.card,
     BorderSizePixel = 0, CanvasSize = UDim2.new(0,0,0,0), ScrollBarThickness = 3,
     ScrollBarImageColor3 = C.accent, LayoutOrder = 3, ZIndex = 4 }, Tab.Players)
 round(pScroll, 6); stroke(pScroll, C.border, 1); pad(pScroll, 3)
@@ -1121,28 +1326,36 @@ local function renderPlayers()
                 Font = Enum.Font.GothamBold, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 6 }, row)
             local bx = 3
             local function ab(lbl, col, cb)
-                local b = mk("TextButton", { Size = UDim2.new(0, 50, 0, 16), Position = UDim2.new(0, bx, 0, 22),
+                local b = mk("TextButton", { Size = UDim2.new(0, 46, 0, 16), Position = UDim2.new(0, bx, 0, 22),
                     BackgroundColor3 = col, BorderSizePixel = 0, Text = lbl, TextColor3 = Color3.new(1,1,1),
                     Font = Enum.Font.GothamBold, TextSize = 8, AutoButtonColor = false, Active = true, ZIndex = 6 }, row)
-                round(b, 3); b.MouseButton1Click:Connect(function() pcall(cb) end); bx = bx + 52
+                round(b, 3); b.MouseButton1Click:Connect(function() pcall(cb) end); bx = bx + 48
             end
             ab("TP", C.accent, function() tpPlayer(p.Name) end)
             ab("Spec", C.cyan, function() spectate(p.Name) end)
             ab("Fling", C.orange, function() flingPlayer(p.Name) end)
             ab("Freeze", C.gold, function() freezePlayer(p.Name) end)
+            ab("Kill", C.red, function() killAttempt(p.Name) end)
+            ab("Bring", C.pink, function() bringAttempt(p.Name) end)
         end
     end
     playersLbl.Text = "Игроков: "..n
 end
 button(Tab.Players, "Refresh", C.accent, renderPlayers, 4)
 button(Tab.Players, "Stop Spectate", nil, stopSpectate, 5)
+section(Tab.Players, "По нику", 6)
+local pName = input(Tab.Players, "Ник", "", function() end, 7)
+button(Tab.Players, "TP", C.accent, function() tpPlayer(pName.Value) end, 8)
+button(Tab.Players, "Fling", C.orange, function() flingPlayer(pName.Value) end, 9)
+button(Tab.Players, "Freeze", C.gold, function() freezePlayer(pName.Value) end, 10)
+button(Tab.Players, "Kill attempt", C.red, function() killAttempt(pName.Value) end, 11)
 
--- ═════════ COMBAT ═════════
+-- COMBAT
 section(Tab.Combat, "Aimbot", 1)
 slider(Tab.Combat, "FOV", 50, 800, 200, function(v) S.Aimbot.fov = v end, 2)
 slider(Tab.Combat, "Smooth x100", 1, 100, 20, function(v) S.Aimbot.smooth = v/100 end, 3)
-slider(Tab.Combat, "Prediction", 0, 100, 15, function(v) S.Aimbot.prediction = v/100 end, 4)
-toggle(Tab.Combat, "Aimbot ON (with predict)", false, function(on)
+slider(Tab.Combat, "Prediction x100", 0, 100, 15, function(v) S.Aimbot.prediction = v/100 end, 4)
+toggle(Tab.Combat, "Aimbot (with circle)", false, function(on)
     S.Aimbot.on = on
     if S.Aimbot.conn then S.Aimbot.conn:Disconnect(); S.Aimbot.conn = nil end
     if not on then if S.Aimbot.circle then S.Aimbot.circle.Visible = false end; return end
@@ -1163,10 +1376,9 @@ toggle(Tab.Combat, "Aimbot ON (with predict)", false, function(on)
             cam.CFrame = cam.CFrame:Lerp(CFrame.new(cam.CFrame.Position, t.pos), S.Aimbot.smooth)
         end
     end)
-    notify("Aimbot ON", C.green)
 end, 5)
 section(Tab.Combat, "Aim Assist", 6)
-toggle(Tab.Combat, "Aim Assist (при стрельбе)", false, function(on)
+toggle(Tab.Combat, "Assist (при стрельбе)", false, function(on)
     S.AimAssist.on = on
     if S.AimAssist.conn then S.AimAssist.conn:Disconnect(); S.AimAssist.conn = nil end
     if not on then return end
@@ -1181,7 +1393,23 @@ toggle(Tab.Combat, "Aim Assist (при стрельбе)", false, function(on)
         end
     end)
 end, 7)
-section(Tab.Combat, "Wallbang", 8)
+section(Tab.Combat, "Silent Aim / Wallbang", 8)
+toggle(Tab.Combat, "Silent Aim", false, function(on)
+    S.SilentAim.on = on
+    if not on then
+        if S.SilentAim.origIndex and hookmetamethod then
+            pcall(function() hookmetamethod(game, "__index", S.SilentAim.origIndex) end)
+        end
+        S.SilentAim.origIndex = nil; return
+    end
+    if not hookmetamethod then return end
+    S.SilentAim.origIndex = hookmetamethod(game, "__index", function(self, key)
+        if S.SilentAim.on and self == Mouse and (key == "Hit" or key == "Target") then
+            local t = getClosest(9999); if t then return t.part end
+        end
+        return S.SilentAim.origIndex(self, key)
+    end)
+end, 9)
 toggle(Tab.Combat, "Wallbang (сквозь стены)", false, function(on)
     S.Wallbang.on = on
     if not on then
@@ -1193,14 +1421,13 @@ toggle(Tab.Combat, "Wallbang (сквозь стены)", false, function(on)
     if not hookmetamethod then return end
     S.Wallbang.origIndex = hookmetamethod(game, "__index", function(self, key)
         if S.Wallbang.on and self == Mouse and (key == "Hit" or key == "Target") then
-            local t = getClosest(9999)
-            if t then return t.part end
+            local t = getClosest(9999); if t then return t.part end
         end
         return S.Wallbang.origIndex(self, key)
     end)
-end, 9)
-section(Tab.Combat, "Kill Aura", 10)
-slider(Tab.Combat, "Range", 5, 100, 20, function(v) S.KillAura.range = v end, 11)
+end, 10)
+section(Tab.Combat, "Kill Aura", 11)
+slider(Tab.Combat, "Range", 5, 100, 20, function(v) S.KillAura.range = v end, 12)
 toggle(Tab.Combat, "Kill Aura", false, function(on)
     S.KillAura.on = on
     if not on then return end
@@ -1222,20 +1449,62 @@ toggle(Tab.Combat, "Kill Aura", false, function(on)
             task.wait(0.1)
         end
     end)
-end, 12)
+end, 13)
+section(Tab.Combat, "Hitbox Expander", 14)
+slider(Tab.Combat, "Size", 5, 50, 20, function(v) S.Hitbox.size = v end, 15)
+toggle(Tab.Combat, "Hitbox Expander", false, function(on)
+    S.Hitbox.on = on
+    if not on then
+        for part, sz in pairs(S.Hitbox.originals) do
+            if part and part.Parent then pcall(function() part.Size = sz end) end
+        end
+        S.Hitbox.originals = {}; return
+    end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP and p.Character then
+            local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+            if hrp and not S.Hitbox.originals[hrp] then
+                S.Hitbox.originals[hrp] = hrp.Size
+                pcall(function()
+                    hrp.Size = Vector3.new(S.Hitbox.size, S.Hitbox.size, S.Hitbox.size)
+                    hrp.Transparency = 0.5
+                    hrp.CanCollide = false
+                end)
+            end
+        end
+    end
+end, 16)
 
--- ═════════ ESP ═════════
+-- ESP
 section(Tab.ESP, "Player ESP", 1)
-toggle(Tab.ESP, "Player ESP (box+hp+tracer)", false, function(on)
+toggle(Tab.ESP, "ESP (box+hp+tracer)", false, function(on)
     S.ESP.on = on
     if not on then clearESP(); return end
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LP then createESPFor(p) end
-    end
-    notify("ESP ON", C.green)
+    for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then createESPFor(p) end end
 end, 2)
+section(Tab.ESP, "Item ESP", 3)
+toggle(Tab.ESP, "Item ESP (яйца)", false, function(on)
+    S.ItemESP.on = on
+    if not on then
+        for _, h in pairs(S.ItemESP.hl) do pcall(function() h:Destroy() end) end
+        S.ItemESP.hl = {}; return
+    end
+    task.spawn(function()
+        while S.ItemESP.on do
+            for _, o in ipairs(WS:GetDescendants()) do
+                if (o:IsA("Tool") or o:IsA("Model")) and not S.ItemESP.hl[o] and isEgg(o) then
+                    local hl = Instance.new("Highlight"); hl.FillColor = C.gold
+                    hl.FillTransparency = 0.6; hl.OutlineColor = C.gold
+                    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; hl.Parent = o
+                    S.ItemESP.hl[o] = hl
+                end
+            end
+            task.wait(2)
+        end
+    end)
+end, 4)
 
--- ═════════ MOVE ═════════
+-- MOVE
 section(Tab.Move, "Speed / Jump", 1)
 slider(Tab.Move, "WalkSpeed", 16, 500, 50, function(v) S.Speed.val = v end, 2)
 toggle(Tab.Move, "Speedhack", false, function(on)
@@ -1272,7 +1541,7 @@ slider(Tab.Move, "JumpPower", 50, 1000, 200, function(v) S.Jump.val = v end, 5)
 toggle(Tab.Move, "Jumphack", false, function(on)
     S.Jump.on = on
     if S.Jump.conn then S.Jump.conn:Disconnect(); S.Jump.conn = nil end
-    if not on then local h = getHum(); if h then h.JumpPower = 50 end; return end
+    if not on then return end
     S.Jump.conn = RunService.Heartbeat:Connect(function()
         local h = getHum(); if h then h.UseJumpPower = true; h.JumpPower = S.Jump.val end
     end)
@@ -1323,10 +1592,48 @@ toggle(Tab.Move, "Infinite Jump", false, function(on)
         local h = getHum(); if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
     end)
 end, 10)
+section(Tab.Move, "Special", 11)
+toggle(Tab.Move, "Spider-Man (стены)", false, function(on)
+    S.Spider.on = on
+    if S.Spider.conn then S.Spider.conn:Disconnect(); S.Spider.conn = nil end
+    if not on then return end
+    S.Spider.conn = RunService.Stepped:Connect(function()
+        local r = getRoot(); local h = getHum()
+        if not r or not h then return end
+        local ray = Ray.new(r.Position, r.CFrame.LookVector * 10)
+        local hit = workspace:FindPartOnRay(ray, LP.Character)
+        if hit then
+            h.PlatformStand = false
+            local bv = Instance.new("BodyVelocity"); bv.Velocity = Vector3.new(0,30,0)
+            bv.MaxForce = Vector3.new(1e6,1e6,1e6); bv.Parent = r
+            task.delay(0.05, function() pcall(function() bv:Destroy() end) end)
+        end
+    end)
+end, 12)
+toggle(Tab.Move, "Walk on Water", false, function(on)
+    S.WalkWater.on = on
+    if S.WalkWater.conn then S.WalkWater.conn:Disconnect(); S.WalkWater.conn = nil end
+    if not on then return end
+    S.WalkWater.conn = RunService.Heartbeat:Connect(function()
+        local c = LP.Character; if not c then return end
+        for _, p in ipairs(c:GetDescendants()) do
+            if p:IsA("BasePart") then pcall(function() p.CustomPhysicalProperties = PhysicalProperties.new(0.001,0.3,0.5,1,1) end) end
+        end
+    end)
+end, 13)
+section(Tab.Move, "Teleport", 14)
+local tx = input(Tab.Move, "X", "0", function() end, 15)
+local ty = input(Tab.Move, "Y", "0", function() end, 16)
+local tz = input(Tab.Move, "Z", "0", function() end, 17)
+button(Tab.Move, "TP", C.accent, function()
+    local r = getRoot(); if not r then return end
+    r.CFrame = CFrame.new(tonumber(tx.Value) or 0, tonumber(ty.Value) or 0, tonumber(tz.Value) or 0)
+    notify("TP ok", C.green)
+end, 18)
 
--- ═════════ VISUAL ═════════
+-- VISUAL
 section(Tab.Visual, "Lighting", 1)
-local fbSaved
+local fbSaved, fogSaved
 toggle(Tab.Visual, "Fullbright", false, function(on)
     if on then
         fbSaved = {B=L.Brightness, A=L.Ambient, OA=L.OutdoorAmbient, GS=L.GlobalShadows}
@@ -1336,19 +1643,21 @@ toggle(Tab.Visual, "Fullbright", false, function(on)
         L.Brightness = fbSaved.B; L.Ambient = fbSaved.A; L.OutdoorAmbient = fbSaved.OA; L.GlobalShadows = fbSaved.GS
     end
 end, 2)
-local fogSaved
 toggle(Tab.Visual, "No Fog", false, function(on)
     if on then fogSaved = {F=L.FogEnd, S=L.FogStart}; L.FogEnd = 1e10; L.FogStart = 1e10
     elseif fogSaved then L.FogEnd = fogSaved.F; L.FogStart = fogSaved.S end
 end, 3)
 section(Tab.Visual, "Camera", 4)
 slider(Tab.Visual, "Camera FOV", 30, 200, 70, function(v) if WS.CurrentCamera then WS.CurrentCamera.FieldOfView = v end end, 5)
-section(Tab.Visual, "Time / Gravity", 6)
-slider(Tab.Visual, "ClockTime", 0, 24, 14, function(v) L.ClockTime = v end, 7)
-slider(Tab.Visual, "Gravity", 0, 500, 196, function(v) WS.Gravity = v end, 8)
+button(Tab.Visual, "FPS Unlock", C.accent, function()
+    if setfpscap then pcall(function() setfpscap(999) end); notify("FPS 999", C.green) end
+end, 6)
+section(Tab.Visual, "Time / Gravity", 7)
+slider(Tab.Visual, "ClockTime", 0, 24, 14, function(v) L.ClockTime = v end, 8)
+slider(Tab.Visual, "Gravity", 0, 500, 196, function(v) WS.Gravity = v end, 9)
 
--- ═════════ PROTECT ═════════
-section(Tab.Protect, "Anti-Fling / TP", 1)
+-- PROTECT
+section(Tab.Protect, "Anti", 1)
 toggle(Tab.Protect, "Anti-Fling", false, function(on)
     S.AntiFling.on = on
     if S.AntiFling.conn then S.AntiFling.conn:Disconnect(); S.AntiFling.conn = nil end
@@ -1377,7 +1686,6 @@ toggle(Tab.Protect, "Anti-TP", false, function(on)
         end
     end)
 end, 3)
-section(Tab.Protect, "Anti-Death / Ragdoll / Void", 4)
 toggle(Tab.Protect, "Anti-Death", false, function(on)
     S.AntiDeath.on = on
     if S.AntiDeath.conn then S.AntiDeath.conn:Disconnect(); S.AntiDeath.conn = nil end
@@ -1385,7 +1693,7 @@ toggle(Tab.Protect, "Anti-Death", false, function(on)
     S.AntiDeath.conn = RunService.Heartbeat:Connect(function()
         local h = getHum(); if h and h.Health < h.MaxHealth then h.Health = h.MaxHealth end
     end)
-end, 5)
+end, 4)
 toggle(Tab.Protect, "Anti-Ragdoll", false, function(on)
     S.AntiRagdoll.on = on
     if S.AntiRagdoll.conn then S.AntiRagdoll.conn:Disconnect(); S.AntiRagdoll.conn = nil end
@@ -1401,7 +1709,7 @@ toggle(Tab.Protect, "Anti-Ragdoll", false, function(on)
             end)
         end
     end)
-end, 6)
+end, 5)
 toggle(Tab.Protect, "Anti-Void", false, function(on)
     S.AntiVoid.on = on
     if S.AntiVoid.conn then S.AntiVoid.conn:Disconnect(); S.AntiVoid.conn = nil end
@@ -1409,8 +1717,33 @@ toggle(Tab.Protect, "Anti-Void", false, function(on)
     S.AntiVoid.conn = RunService.Heartbeat:Connect(function()
         local r = getRoot(); if r and r.Position.Y < -50 then r.CFrame = CFrame.new(0, 50, 0) end
     end)
+end, 6)
+toggle(Tab.Protect, "God Mode", false, function(on)
+    S.GodMode.on = on
+    if S.GodMode.conn then S.GodMode.conn:Disconnect(); S.GodMode.conn = nil end
+    if not on then return end
+    S.GodMode.conn = RunService.Heartbeat:Connect(function()
+        local h = getHum(); if h then h.MaxHealth = 999999; h.Health = 999999 end
+    end)
 end, 7)
-section(Tab.Protect, "Anti-Parry / Aim", 8)
+toggle(Tab.Protect, "Anti-Stun", false, function(on)
+    S.AntiStun.on = on
+    if S.AntiStun.conn then S.AntiStun.conn:Disconnect(); S.AntiStun.conn = nil end
+    if not on then return end
+    S.AntiStun.conn = RunService.Heartbeat:Connect(function()
+        local h = getHum()
+        if h then pcall(function() h.PlatformStand = false; h.Sit = false end) end
+    end)
+end, 8)
+toggle(Tab.Protect, "Anti-Aim (spin)", false, function(on)
+    S.AntiAim.on = on
+    if S.AntiAim.bg then pcall(function() S.AntiAim.bg:Destroy() end); S.AntiAim.bg = nil end
+    if not on then return end
+    local r = getRoot(); if not r then return end
+    S.AntiAim.bg = Instance.new("BodyAngularVelocity")
+    S.AntiAim.bg.AngularVelocity = Vector3.new(0, 50, 0)
+    S.AntiAim.bg.MaxTorque = Vector3.new(1e6,1e6,1e6); S.AntiAim.bg.Parent = r
+end, 9)
 toggle(Tab.Protect, "Auto-Parry", false, function(on)
     S.AutoParry.on = on
     if S.AutoParry.conn then S.AutoParry.conn:Disconnect(); S.AutoParry.conn = nil end
@@ -1435,20 +1768,10 @@ toggle(Tab.Protect, "Auto-Parry", false, function(on)
             end
         end
     end)
-end, 9)
-toggle(Tab.Protect, "Anti-Aim (spin)", false, function(on)
-    S.AntiAim.on = on
-    if S.AntiAim.bg then pcall(function() S.AntiAim.bg:Destroy() end); S.AntiAim.bg = nil end
-    if not on then return end
-    local r = getRoot(); if not r then return end
-    S.AntiAim.bg = Instance.new("BodyAngularVelocity")
-    S.AntiAim.bg.AngularVelocity = Vector3.new(0, 50, 0)
-    S.AntiAim.bg.MaxTorque = Vector3.new(1e6,1e6,1e6)
-    S.AntiAim.bg.Parent = r
 end, 10)
 
--- ═════════ WEAPON ═════════
-section(Tab.Weapon, "Weapon", 1)
+-- WEAPON
+section(Tab.Weapon, "Оружие", 1)
 toggle(Tab.Weapon, "Rapid Fire", false, function(on)
     S.RapidFire.on = on
     if S.RapidFire.thread then pcall(task.cancel, S.RapidFire.thread); S.RapidFire.thread = nil end
@@ -1479,8 +1802,8 @@ toggle(Tab.Weapon, "Infinite Ammo", false, function(on)
     end)
 end, 3)
 
--- ═════════ MASS ═════════
-section(Tab.Mass, "Mass", 1)
+-- MASS
+section(Tab.Mass, "Массовые действия", 1)
 button(Tab.Mass, "KILL ALL", C.red, function()
     local r = getRoot(); if not r then return end
     for _, p in ipairs(Players:GetPlayers()) do
@@ -1489,19 +1812,22 @@ button(Tab.Mass, "KILL ALL", C.red, function()
             if tr then pcall(function() AntiBan.wait(); firetouchinterest(r, tr, 0); task.wait(0.01); firetouchinterest(r, tr, 1) end) end
         end
     end
+    notify("KILL ALL", C.red)
 end, 2)
 button(Tab.Mass, "FLING ALL", C.orange, function()
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LP and p.Character then flingPlayer(p.Name); AntiBan.wait() end
     end
+    notify("FLING ALL", C.red)
 end, 3)
 button(Tab.Mass, "FREEZE ALL", C.gold, function()
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LP and p.Character then freezePlayer(p.Name) end
     end
+    notify("FREEZE ALL", C.cyan)
 end, 4)
 
--- ═════════ SERVER ═════════
+-- SERVER
 section(Tab.Server, "Server", 1)
 local sInfo = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = C.card,
     BorderSizePixel = 0, Text = "", TextColor3 = C.text, Font = Enum.Font.Code, TextSize = 9,
@@ -1512,23 +1838,27 @@ button(Tab.Server, "Server Info", C.accent, function()
 end, 3)
 button(Tab.Server, "Rejoin", C.green, function()
     pcall(function() TPS:TeleportToPlaceInstance(game.PlaceId, game.JobId, LP) end)
+    notify("Rejoin", C.cyan)
 end, 4)
 button(Tab.Server, "Server Hop", C.gold, function()
     local ok2, data = pcall(function() return HS:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games/"..game.PlaceId.."/servers/Public?sortOrder=Desc&limit=100")) end)
-    if not ok2 or not data or not data.data then return end
+    if not ok2 or not data or not data.data then notify("fail", C.red); return end
     local list = {}
     for _, s in ipairs(data.data) do if s.id ~= game.JobId and s.playing < s.maxPlayers then table.insert(list, s.id) end end
-    if #list > 0 then pcall(function() TPS:TeleportToPlaceInstance(game.PlaceId, list[math.random(1,#list)], LP) end) end
+    if #list > 0 then
+        pcall(function() TPS:TeleportToPlaceInstance(game.PlaceId, list[math.random(1,#list)], LP) end)
+        notify("Hop", C.green)
+    else notify("Все полны", C.gold) end
 end, 5)
 
--- ═════════ UTIL ═════════
-section(Tab.Util, "Anti-AFK / Freeze / Invisible", 1)
-local afkOn = false
+-- UTIL
+section(Tab.Util, "Util", 1)
 toggle(Tab.Util, "Anti-AFK", false, function(on)
-    afkOn = on
+    S.AntiAFK.on = on
+    if S.AntiAFK.thread then pcall(task.cancel, S.AntiAFK.thread); S.AntiAFK.thread = nil end
     if not on then return end
-    task.spawn(function()
-        while afkOn do
+    S.AntiAFK.thread = task.spawn(function()
+        while S.AntiAFK.on do
             task.wait(60)
             pcall(function() if VirtualUser then VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new(0,0)) end end)
         end
@@ -1551,17 +1881,39 @@ toggle(Tab.Util, "Invisible", false, function(on)
         invisSaved = {}
     end
 end, 4)
+section(Tab.Util, "Chat Spam", 5)
+local spamInput = input(Tab.Util, "Сообщение", "gg", function() end, 6)
+toggle(Tab.Util, "Chat Spam", false, function(on)
+    S.ChatSpam.on = on
+    if S.ChatSpam.thread then pcall(task.cancel, S.ChatSpam.thread); S.ChatSpam.thread = nil end
+    if not on then return end
+    S.ChatSpam.thread = task.spawn(function()
+        while S.ChatSpam.on do
+            local msg = spamInput.Value
+            if msg and msg ~= "" then
+                pcall(function()
+                    local chatEvent = RS:FindFirstChild("DefaultChatSystemChatEvents")
+                    if chatEvent then
+                        local say = chatEvent:FindFirstChild("SayMessageRequest")
+                        if say then say:FireServer(msg, "All") end
+                    end
+                end)
+            end
+            task.wait(1)
+        end
+    end)
+end, 7)
 
--- ═════════ DUPE ═════════
+-- DUPE
 section(Tab.Dupe, "Tool в руке", 1)
 local dupeName = input(Tab.Dupe, "Имя клона (пусто = рандом)", "", function() end, 2)
 local function cloneHeld(dest)
-    local held = getHeld(); if not held then notify("Пусто", C.gold); return end
+    local h = getHeld(); if not h then notify("В руке пусто", C.gold); return end
     local target = dest == "backpack" and getBP() or LP.Character
     if not target then return end
-    local ok2, cl = pcall(function() return held:Clone() end)
+    local ok2, cl = pcall(function() return h:Clone() end)
     if ok2 and cl then
-        cl.Name = dupeName.Value ~= "" and dupeName.Value or randName(held.Name)
+        cl.Name = dupeName.Value ~= "" and dupeName.Value or randName(h.Name)
         cl.Parent = target
         notify("Клон: "..cl.Name, C.green)
     end
@@ -1580,7 +1932,7 @@ button(Tab.Dupe, "Клонировать ВСЁ из BP", nil, function()
     notify("Клонировано: "..n, C.green)
 end, 5)
 
--- ═════════ DATA ═════════
+-- DATA
 local DM = { Entries = {} }
 local function collectAll()
     local ents = {}
@@ -1633,7 +1985,7 @@ local dmScanBtn = mk("TextButton", { Size = UDim2.new(0, 72, 0, 22), Position = 
     BackgroundColor3 = C.accent, BorderSizePixel = 0, Text = "Scan All", TextColor3 = Color3.new(1,1,1),
     Font = Enum.Font.GothamBold, TextSize = 10, AutoButtonColor = false, Active = true, ZIndex = 5 }, dmRow)
 round(dmScanBtn, 4)
-local dmScroll = mk("ScrollingFrame", { Size = UDim2.new(1, 0, 0, 440), BackgroundColor3 = C.card,
+local dmScroll = mk("ScrollingFrame", { Size = UDim2.new(1, 0, 0, 460), BackgroundColor3 = C.card,
     BorderSizePixel = 0, CanvasSize = UDim2.new(0,0,0,0), ScrollBarThickness = 3,
     ScrollBarImageColor3 = C.accent, LayoutOrder = 3, ZIndex = 4 }, Tab.Data)
 round(dmScroll, 6); stroke(dmScroll, C.border, 1); pad(dmScroll, 4)
@@ -1672,7 +2024,7 @@ dmScanBtn.MouseButton1Click:Connect(function()
 end)
 dmSearch:GetPropertyChangedSignal("Text"):Connect(renderDM)
 
--- Activate first
+-- activate first tab
 for n, f in pairs(Tabs) do f.Visible = (n == "Anti-Ban") end
 for n, d in pairs(TabBtns) do
     local a = (n == "Anti-Ban")
@@ -1683,21 +2035,22 @@ for n, d in pairs(TabBtns) do
 end
 renderPlayers()
 
-notify("Kaisar Panel v15 FINAL", C.accent)
+notify("Kaisar Panel v17 FINAL", C.accent)
 task.delay(0.5, function() notify("Farm → Сканировать → AUTO", C.green) end)
-task.delay(1, function() notify("Giant Pets → ON → вылупи яйцо", C.pink) end)
+task.delay(1, function() notify("Giant → ON → вылупи яйцо", C.pink) end)
+task.delay(1.5, function() notify("Steal → AUTO для яиц из мира", C.cyan) end)
 
-print("[Kaisar] BOOT COMPLETE v15")
+print("[Kaisar] BOOT COMPLETE v17")
 
 end)
 
 if ok then
-    print("═══════════════════════════════════════════════")
-    print("[Kaisar] SUCCESS — панель открыта")
-    print("═══════════════════════════════════════════════")
+    print("═══════════════════════════════════════════")
+    print("[Kaisar] SUCCESS v17 FINAL — 17 вкладок открыто")
+    print("═══════════════════════════════════════════")
 else
-    warn("═══════════════════════════════════════════════")
+    warn("═══════════════════════════════════════════")
     warn("[Kaisar] FATAL: "..tostring(err))
     if debug and debug.traceback then warn(debug.traceback()) end
-    warn("═══════════════════════════════════════════════")
+    warn("═══════════════════════════════════════════")
 end
