@@ -1,7 +1,7 @@
 -- Luau, Roblox executor, client-side (SOLARA-friendly)
--- Kaisar Lite v27 — instant spawn TP on tool arrival
+-- Kaisar Lite v28 — full HoldDuration, precise TP, velocity reset before grab
 
-print("[Kaisar Lite v27] BOOT")
+print("[Kaisar Lite v28] BOOT")
 local ok, err = pcall(function()
 
 local Players = game:GetService("Players")
@@ -19,13 +19,13 @@ if not PlayerGui then
     local t0 = tick()
     repeat task.wait(0.1); PlayerGui = getPG() until PlayerGui or tick() - t0 > 10
 end
-if not PlayerGui then warn("[Kaisar v27] нет PlayerGui"); return end
+if not PlayerGui then warn("[Kaisar v28] нет PlayerGui"); return end
 for _, o in ipairs(PlayerGui:GetChildren()) do
     if o:IsA("ScreenGui") and o.Name:match("^Kaisar") then pcall(function() o:Destroy() end) end
 end
 
-local CFG = "kaisar_v27.json"
-local PROG = "kaisar_v27_progress.json"
+local CFG = "kaisar_v28.json"
+local PROG = "kaisar_v28_progress.json"
 
 local C = {
     bg       = Color3.fromRGB(10, 10, 14),
@@ -132,15 +132,19 @@ local S = {
     ScanRange = 10000,
     Auto = false, AutoThread = nil,
     Total = 0, Fail = 0,
-    GrabTimeout = 4,
+    GrabTimeout = 8,           -- увеличено: полный hold может быть долгим
+    MaxHoldDuration = 15,      -- максимум сколько ждать hold (защита)
     PostReturnDelay = 0.3,
     Minimized = false, CompactUI = false,
     Progress = {},
     SessionTaken = 0,
-    InstantSpawn = true,  -- NEW: мгновенный TP при появлении Tool
-    Det = {MinTPInterval=0.05, TPJitter=0.3, lastTP=0, lastPrompt=0, PromptCooldown=0.05},
+    InstantSpawn = true,
+    TPGrabOffset = 3,          -- на сколько студ от яйца встать
+    Det = {MinTPInterval=0.05, TPJitter=0.0,  -- jitter=0 для точного TP к яйцу
+           lastTP=0, lastPrompt=0, PromptCooldown=0.05},
     ScanStats = { objects=0, found=0, time=0, tpAttempt=0, tpSuccess=0, tpFail=0, lastMethod="",
                   grabAttempt=0, grabHeld=0, grabBP=0, grabDestroyed=0, grabFail=0, grabWatcher=0,
+                  grabHoldDuration=0, grabPromptCount=0,
                   lastScanProgress=0, lastScanTotal=0, lastScanFound=0 },
 }
 
@@ -150,11 +154,6 @@ local function detCanTP()
         task.wait(S.Det.MinTPInterval - (now - S.Det.lastTP))
     end
     S.Det.lastTP = tick()
-end
-local function detJitter(p)
-    local j = S.Det.TPJitter
-    if j <= 0 then return p end
-    return p + Vector3.new((math.random()*2-1)*j, math.random()*j, (math.random()*2-1)*j)
 end
 local function detCanPrompt()
     local now = tick()
@@ -171,8 +170,8 @@ local function cfgSer()
     return HttpSvc:JSONEncode({
         Speed={on=S.Speed.on,val=S.Speed.val}, Jump={on=S.Jump.on,val=S.Jump.val},
         God=S.God, AFK=S.AFK,
-        ScanRange=S.ScanRange, GrabTimeout=S.GrabTimeout, PostReturnDelay=S.PostReturnDelay,
-        InstantSpawn=S.InstantSpawn,
+        ScanRange=S.ScanRange, GrabTimeout=S.GrabTimeout, MaxHoldDuration=S.MaxHoldDuration,
+        PostReturnDelay=S.PostReturnDelay, InstantSpawn=S.InstantSpawn, TPGrabOffset=S.TPGrabOffset,
         SpawnPos=S.SpawnPos and {X=S.SpawnPos.X,Y=S.SpawnPos.Y,Z=S.SpawnPos.Z} or nil,
         CompactUI=S.CompactUI,
     })
@@ -187,8 +186,10 @@ local function cfgApply(c)
     local sr2 = tonumber(c.ScanRange) or S.ScanRange
     if sr2 < 5000 then sr2 = 10000 end
     S.ScanRange = sr2
-    S.GrabTimeout=tonumber(c.GrabTimeout) or S.GrabTimeout
-    S.PostReturnDelay=tonumber(c.PostReturnDelay) or S.PostReturnDelay
+    S.GrabTimeout = tonumber(c.GrabTimeout) or S.GrabTimeout
+    S.MaxHoldDuration = tonumber(c.MaxHoldDuration) or S.MaxHoldDuration
+    S.PostReturnDelay = tonumber(c.PostReturnDelay) or S.PostReturnDelay
+    S.TPGrabOffset = tonumber(c.TPGrabOffset) or S.TPGrabOffset
     if c.SpawnPos then pcall(function() S.SpawnPos=Vector3.new(c.SpawnPos.X,c.SpawnPos.Y,c.SpawnPos.Z) end) end
     S.CompactUI=c.CompactUI==true
 end
@@ -211,6 +212,7 @@ local function progCount() local n=0; for _ in pairs(S.Progress) do n=n+1 end; r
 loadCfg(); loadProg()
 
 if S.ScanRange < 5000 then S.ScanRange = 10000 end
+if S.GrabTimeout < 5 then S.GrabTimeout = 8 end
 
 -- MODULES
 local function setSpeed(on, val)
@@ -250,9 +252,14 @@ local function stopAFK() if S.afkThread then pcall(task.cancel, S.afkThread); S.
 local function tpInstant(p)
     local r = getRoot(); if not r then return false, "нет root" end
     pcall(function() r.CFrame = CFrame.new(p) end)
-    task.wait(0.08)
+    task.wait(0.1)
     local r2 = getRoot(); if not r2 then return false, "root утерян" end
-    if (r2.Position - p).Magnitude < 8 then return true, "cframe" end
+    if (r2.Position - p).Magnitude < 10 then
+        -- СБРОС velocity чтобы не продолжал лететь
+        pcall(function() r2.AssemblyLinearVelocity = Vector3.zero end)
+        pcall(function() r2.AssemblyAngularVelocity = Vector3.zero end)
+        return true, "cframe"
+    end
     pcall(function()
         local dir = (p - r2.Position)
         local dist = dir.Magnitude
@@ -262,13 +269,20 @@ local function tpInstant(p)
     end)
     task.wait(0.15)
     local r3 = getRoot()
-    if r3 and (r3.Position - p).Magnitude < 30 then return true, "velocity" end
+    if r3 and (r3.Position - p).Magnitude < 30 then
+        pcall(function() r3.AssemblyLinearVelocity = Vector3.zero end)
+        pcall(function() r3.AssemblyAngularVelocity = Vector3.zero end)
+        return true, "velocity"
+    end
     local h = getHum()
     if h then
         pcall(function() h:MoveTo(p) end)
         task.wait(0.4)
         local r4 = getRoot()
-        if r4 and (r4.Position - p).Magnitude < 40 then return true, "moveto" end
+        if r4 and (r4.Position - p).Magnitude < 40 then
+            pcall(function() r4.AssemblyLinearVelocity = Vector3.zero end)
+            return true, "moveto"
+        end
     end
     return false, "fail"
 end
@@ -276,7 +290,7 @@ local function tpTo(p, noJitter)
     if not p or not getRoot() then return false end
     detCanTP()
     S.ScanStats.tpAttempt = S.ScanStats.tpAttempt + 1
-    local target = noJitter and p or detJitter(p)
+    local target = noJitter and p or p
     local ok2, method = tpInstant(target)
     if ok2 then
         S.ScanStats.tpSuccess = S.ScanStats.tpSuccess + 1
@@ -305,22 +319,26 @@ local function autoSpawn()
     return false
 end
 
--- ═════════ КЛЮЧЕВОЕ: МГНОВЕННЫЙ TP НА СПАВН ═════════
--- Одна установка CFrame, никаких verify, никаких wait
+-- INSTANT SPAWN TP
 local function instantSpawnTP()
     if not S.InstantSpawn then return false end
     if not S.SpawnPos then return false end
     local r = getRoot()
     if not r then return false end
-    pcall(function() r.CFrame = CFrame.new(S.SpawnPos + Vector3.new(0,3,0)) end)
+    pcall(function() 
+        r.CFrame = CFrame.new(S.SpawnPos + Vector3.new(0,3,0))
+        r.AssemblyLinearVelocity = Vector3.zero
+    end)
     return true
 end
 
--- Обычный возврат (fallback для промахов)
 local function returnSpawn()
     if not S.SpawnPos then return false end
     local r=getRoot(); if not r then return false end
-    pcall(function() r.CFrame = CFrame.new(S.SpawnPos + Vector3.new(0,3,0)) end)
+    pcall(function() 
+        r.CFrame = CFrame.new(S.SpawnPos + Vector3.new(0,3,0))
+        r.AssemblyLinearVelocity = Vector3.zero
+    end)
     return true
 end
 
@@ -333,31 +351,24 @@ task.delay(1, function()
     if S.AFK then startAFK() end
 end)
 
--- SCAN с прогрессом
+-- SCAN
 local function scanEggsProgressive(onProgress)
     local t0 = tick()
     S.Items = {}
     local r = getRoot()
-    if not r then
-        if onProgress then onProgress(1, 1, 0) end
-        return 0
-    end
+    if not r then if onProgress then onProgress(1, 1, 0) end; return 0 end
     local myPos = r.Position
     local desc_ok, desc = pcall(function() return WS:GetDescendants() end)
-    if not desc_ok or not desc then
-        if onProgress then onProgress(1, 1, 0) end
-        return 0
-    end
+    if not desc_ok or not desc then if onProgress then onProgress(1, 1, 0) end; return 0 end
     local total = #desc
     S.ScanStats.lastScanTotal = total
     local found = 0
-    local errCount = 0
     local myChar = LP.Character
     local bp = getBP()
 
     for i = 1, total do
         local o = desc[i]
-        local ok2 = pcall(function()
+        pcall(function()
             if o == WS then return end
             if myChar and o:IsDescendantOf(myChar) then return end
             if bp and o:IsDescendantOf(bp) then return end
@@ -370,7 +381,6 @@ local function scanEggsProgressive(onProgress)
             table.insert(S.Items, {obj=o, pos=p, dist=d, name=o.Name})
             found = found + 1
         end)
-        if not ok2 then errCount = errCount + 1 end
         if i % 300 == 0 then
             S.ScanStats.lastScanProgress = i
             S.ScanStats.lastScanFound = found
@@ -389,45 +399,86 @@ local function scanEggsProgressive(onProgress)
 end
 local function scanEggs() return scanEggsProgressive(nil) end
 
--- ═════════ GRAB с watcher-параметром ═════════
+-- ═════════ GRAB: ПОЛНЫЙ HoldDuration без обрезки ═════════
 local function grabAndVerify(o, isWatcherDone)
     if not o or not o.Parent then return false, "gone" end
     detCanPrompt()
     local beforeBP = countBP()
     local beforeHand = countHand()
 
+    -- Собираем все prompts
+    local prompts = {}
     pcall(function()
-        for _,d in ipairs(o:GetDescendants()) do
-            if d:IsA("ProximityPrompt") and d.Enabled then
-                d:InputHoldBegin()
-                local hd = d.HoldDuration or 0
-                if hd>0 then task.wait(math.min(hd,3)) end
-                d:InputHoldEnd()
+        for _, d in ipairs(o:GetDescendants()) do
+            if d:IsA("ProximityPrompt") then
+                table.insert(prompts, d)
             end
         end
     end)
+    S.ScanStats.grabPromptCount = #prompts
+
+    -- Для каждого prompt — ПОЛНЫЙ hold
+    for _, prompt in ipairs(prompts) do
+        if isWatcherDone and isWatcherDone() then break end
+        if countHand() > beforeHand or countBP() > beforeBP then break end
+        if not prompt.Parent or not prompt.Enabled then continue end
+
+        pcall(function()
+            local hd = prompt.HoldDuration or 0
+            -- Ограничиваем только разумным максимумом (защита от 999с)
+            local waitTime = hd
+            if waitTime > S.MaxHoldDuration then waitTime = S.MaxHoldDuration end
+            S.ScanStats.grabHoldDuration = hd
+
+            -- ВАЖНО: полный hold без обрезки до 3с
+            prompt:InputHoldBegin()
+            local startT = tick()
+            while tick() - startT < waitTime do
+                if isWatcherDone and isWatcherDone() then break end
+                if countHand() > beforeHand then break end
+                if countBP() > beforeBP then break end
+                if not prompt.Parent then break end
+                task.wait(0.05)
+            end
+            prompt:InputHoldEnd()
+
+            -- После InputHoldEnd prompt активируется не сразу — wait
+            task.wait(0.25)
+        end)
+    end
+
+    -- Fallback: ClickDetector
     pcall(function()
-        for _,d in ipairs(o:GetDescendants()) do
+        for _, d in ipairs(o:GetDescendants()) do
             if d:IsA("ClickDetector") and d.Enabled ~= false and API.fireclickdetector then
                 fireclickdetector(d)
+                task.wait(0.1)
             end
         end
     end)
+
+    -- Fallback: Touch
     local r = getRoot()
     if r and API.firetouchinterest then
         local part = o:IsA("BasePart") and o or (o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart"))
         if part then
-            pcall(function() firetouchinterest(r, part, 0); task.wait(0.02); firetouchinterest(r, part, 1) end)
+            pcall(function()
+                firetouchinterest(r, part, 0)
+                task.wait(0.05)
+                firetouchinterest(r, part, 1)
+            end)
         end
     end
+
+    -- Fallback: Tool:Activate
     pcall(function()
         local tool = o:IsA("Tool") and o or o:FindFirstChildWhichIsA("Tool")
         if tool then tool:Activate() end
     end)
 
+    -- Верификация
     local t0 = tick()
     while tick() - t0 < S.GrabTimeout do
-        -- watcher уже сработал — выходим мгновенно
         if isWatcherDone and isWatcherDone() then
             S.ScanStats.grabWatcher = S.ScanStats.grabWatcher + 1
             return true, "watcher"
@@ -438,9 +489,10 @@ local function grabAndVerify(o, isWatcherDone)
         task.wait(0.08)
     end
 
+    -- Финальная попытка VirtualUser
     pcall(function()
         local vu=game:GetService("VirtualUser"); vu:CaptureController()
-        vu:Button1Down(Vector2.new(0.5,0.5)); task.wait(0.05); vu:Button1Up(Vector2.new(0.5,0.5))
+        vu:Button1Down(Vector2.new(0.5,0.5)); task.wait(0.1); vu:Button1Up(Vector2.new(0.5,0.5))
     end)
     task.wait(0.3)
 
@@ -452,34 +504,43 @@ local function grabAndVerify(o, isWatcherDone)
     return false, "timeout"
 end
 
--- ═════════ STEAL ONE — мгновенный TP через watcher ═════════
+-- STEAL ONE
 local function stealOne(egg)
     if not egg or not egg.obj or not egg.obj.Parent then return false end
     if not getRoot() then return false end
     S.ScanStats.grabAttempt = S.ScanStats.grabAttempt + 1
     sound(SFX.tp)
 
-    -- 1. TP к яйцу
-    tpTo(egg.pos + Vector3.new(0, 2, 0))
-    task.wait(0.1)
+    -- TP ТОЧНО к яйцу с offset чтобы не быть внутри
+    local grabPos = egg.pos + Vector3.new(S.TPGrabOffset, 1, 0)
+    tpTo(grabPos, true)  -- без jitter для точности
+    task.wait(0.2)  -- дать физике устояться
 
-    -- 2. Snapshot текущих Tool'ов
+    -- Reset velocity ЕЩЁ раз перед grab (после wait)
+    local r0 = getRoot()
+    if r0 then
+        pcall(function()
+            r0.AssemblyLinearVelocity = Vector3.zero
+            r0.AssemblyAngularVelocity = Vector3.zero
+        end)
+    end
+    task.wait(0.05)
+
+    -- Snapshot Tool'ов
     local knownTools = {}
     local ch0 = LP.Character
     local bp0 = getBP()
     if ch0 then for _, t in ipairs(ch0:GetChildren()) do if t:IsA("Tool") then knownTools[t] = true end end end
     if bp0 then for _, t in ipairs(bp0:GetChildren()) do if t:IsA("Tool") then knownTools[t] = true end end end
 
-    -- 3. Флаг + функция onToolArrived
     local gotTool = false
     local function onToolArrived(tool)
         if gotTool then return end
         gotTool = true
-        instantSpawnTP()  -- мгновенно на спавн
-        log(("⚡ %s → спавн (мгновенно)"):format(tostring(tool and tool.Name or "?")), C.green)
+        instantSpawnTP()
+        log(("⚡ %s → спавн"):format(tostring(tool and tool.Name or "?")), C.green)
     end
 
-    -- 4. Подключаем watcher'ы
     local conns = {}
     if ch0 then
         table.insert(conns, ch0.ChildAdded:Connect(function(c)
@@ -498,24 +559,19 @@ local function stealOne(egg)
         end))
     end
 
-    -- 5. Grab с проверкой watcher'а
     local okG, why = grabAndVerify(egg.obj, function() return gotTool end)
 
-    -- 6. Отключаем watcher'ы
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 
-    -- 7. Если watcher сработал но grabAndVerify не заметил — это успех
     if gotTool and not okG then
         okG = true
         why = "watcher"
     end
 
-    -- 8. Fallback возврат если watcher не сработал (destroyed/timeout)
     if not gotTool and S.SpawnPos then
         returnSpawn()
     end
 
-    -- 9. Счёт + лог
     if okG then
         S.Total = S.Total + 1
         S.SessionTaken = S.SessionTaken + 1
@@ -525,10 +581,10 @@ local function stealOne(egg)
     else
         S.Fail = S.Fail + 1
         sound(SFX.fail)
-        log(("✗ %s (%.0fm) [%s]"):format(egg.name, egg.dist, tostring(why)), C.red)
+        log(("✗ %s (%.0fm) [%s · hold %.1fs]"):format(egg.name, egg.dist, tostring(why), 
+            S.ScanStats.grabHoldDuration or 0), C.red)
     end
 
-    -- 10. Пауза на спавне
     if S.SpawnPos and S.PostReturnDelay > 0 then task.wait(S.PostReturnDelay) end
 
     return okG
@@ -540,7 +596,7 @@ local function stopSteal()
     log("⏹ Остановлено", C.gold)
 end
 
--- ═════════ UI ═════════
+-- ═════════ UI (тот же дизайн) ═════════
 local gui = Instance.new("ScreenGui")
 gui.Name = "KaisarLite"; gui.ResetOnSpawn = false; gui.DisplayOrder = 100
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Global; gui.Parent = PlayerGui
@@ -550,7 +606,6 @@ local WIN_W, WIN_H = 440, 660
 local COMP_W, COMP_H = 400, 580
 local COLL_W, COLL_H = 280, 54
 
--- LOADING OVERLAY
 local loadOverlay = mk("Frame", {
     Size = UDim2.new(1, 0, 1, 0), Position = UDim2.new(0, 0, 0, 0),
     BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.4,
@@ -654,7 +709,6 @@ local function hideLoadOverlay()
     end)
 end
 
--- MAIN WINDOW
 local win = mk("Frame", { Size = UDim2.new(0, WIN_W, 0, WIN_H),
     Position = UDim2.new(0.5, -WIN_W/2, 0.5, -WIN_H/2),
     BackgroundColor3 = C.bg, BorderSizePixel = 0, Active = true, ClipsDescendants = true, ZIndex = 1 }, gui)
@@ -702,13 +756,13 @@ tg.Color = ColorSequence.new({
 tg.Parent = titleL
 
 local verBadge = mk("TextLabel", { Size = UDim2.new(0, 40, 0, 14), Position = UDim2.new(0, 118, 0, 12),
-    BackgroundColor3 = C.accent, BorderSizePixel = 0, Text = "v27",
+    BackgroundColor3 = C.accent, BorderSizePixel = 0, Text = "v28",
     TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 9,
     TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 4 }, header)
 round(verBadge, 4)
 
 local headerSub = mk("TextLabel", { Size = UDim2.new(0, 300, 0, 12), Position = UDim2.new(0, 58, 0, 30),
-    BackgroundTransparency = 1, Text = "мгновенный TP при взятии",
+    BackgroundTransparency = 1, Text = "полный hold · точный TP",
     TextColor3 = C.dim, Font = Enum.Font.GothamMedium, TextSize = 10,
     TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, header)
 
@@ -840,7 +894,6 @@ do
     end)
 end
 
--- PRIMITIVES
 local SEC_H, TOG_H, SLD_H, BTN_H = 26, 38, 46, 34
 
 local function section(parent, txt, icon, order, col)
@@ -1052,7 +1105,6 @@ mkSpawnBtn("↩ На спавн", C.cyan, function()
     if returnSpawn() then notify("На спавне", C.cyan) else notify("Спавн не задан", C.gold) end
 end)
 
--- Сканер
 section(tabFarm, "Сканер (egg1, egg2...)", "🔍", ord, C.neon); ord = ord + 1
 slider(tabFarm, "Радиус (м)", 500, 15000, S.ScanRange, function(v)
     S.ScanRange = math.floor(v); saveCfg()
@@ -1060,8 +1112,7 @@ end, ord); ord = ord + 1
 
 local scanBtn = button(tabFarm, "🔍  Сканировать", C.accent, function()
     if S.ScanStats.lastScanProgress > 0 and S.ScanStats.lastScanProgress < S.ScanStats.lastScanTotal then
-        notify("Скан уже идёт", C.gold)
-        return
+        notify("Скан уже идёт", C.gold); return
     end
     showLoadOverlay()
     S.ScanStats._scanStart = tick()
@@ -1083,8 +1134,6 @@ updateStatusBadge = function()
         statusBadge.Text = ("⚙ Идёт: %d ✓ / %d ✗"):format(S.Total, S.Fail)
         statusBadge.TextColor3 = C.cyan
     elseif #S.Items > 0 then
-        local taken = 0
-        for _, e in ipairs(S.Items) do if S.Progress[e.name] then taken = taken + 1 end end
         statusBadge.Text = ("Яиц: %d · уникальных: %d"):format(#S.Items, progCount())
         statusBadge.TextColor3 = C.green
     else
@@ -1159,7 +1208,6 @@ updEggList = function()
     end
 end
 
--- START/STOP
 section(tabFarm, "Сбор", "🚀", ord, C.green); ord = ord + 1
 
 button(tabFarm, "🥚  СОБРАТЬ ВСЁ", C.green, function()
@@ -1204,7 +1252,6 @@ button(tabFarm, "⏹  СТОП", C.red, function()
     if updateStatusBadge then updateStatusBadge() end
 end, ord, 36); ord = ord + 1
 
--- LOG
 section(tabFarm, "Лог", "📜", ord, C.cyan); ord = ord + 1
 logLbl = mk("TextLabel", { Size = UDim2.new(1,0,0,80), BackgroundColor3 = C.bgDeep,
     BorderSizePixel = 0, Text = "Жду...", TextColor3 = C.text,
@@ -1214,7 +1261,7 @@ logLbl = mk("TextLabel", { Size = UDim2.new(1,0,0,80), BackgroundColor3 = C.bgDe
 round(logLbl, 8); stroke(logLbl, C.border, 1, 0.5); pad(logLbl, 6)
 ord = ord + 1
 
--- SETTINGS TAB
+-- SETTINGS
 ord = 1
 section(tabSettings, "Скорость", "⚡", ord, C.gold); ord = ord + 1
 local speedToggle = toggle(tabSettings, "Speedhack", S.Speed.on, function(on)
@@ -1249,12 +1296,17 @@ toggle(tabSettings, "AFK-мод", S.AFK, function(on)
 end, ord); ord = ord + 1
 toggle(tabSettings, "⚡ Мгновенный TP при Tool", S.InstantSpawn, function(on)
     S.InstantSpawn = on; saveCfg()
-    if on then notify("Мгновенный TP ON", C.green) else notify("Обычный режим", C.gold) end
 end, ord); ord = ord + 1
 
-section(tabSettings, "Прочее", "🔧", ord, C.neon); ord = ord + 1
-slider(tabSettings, "Grab timeout (с)", 2, 8, S.GrabTimeout, function(v)
+section(tabSettings, "Grab тюнинг", "🎯", ord, C.neon); ord = ord + 1
+slider(tabSettings, "Grab timeout (с)", 3, 15, S.GrabTimeout, function(v)
     S.GrabTimeout = math.floor(v); saveCfg()
+end, ord); ord = ord + 1
+slider(tabSettings, "Макс HoldDuration (с)", 1, 30, S.MaxHoldDuration, function(v)
+    S.MaxHoldDuration = math.floor(v); saveCfg()
+end, ord); ord = ord + 1
+slider(tabSettings, "TP offset от яйца (студ)", 0, 10, S.TPGrabOffset, function(v)
+    S.TPGrabOffset = math.floor(v); saveCfg()
 end, ord); ord = ord + 1
 slider(tabSettings, "Пауза на спавне (с)", 0, 2, S.PostReturnDelay, function(v)
     S.PostReturnDelay = v; saveCfg()
@@ -1289,47 +1341,35 @@ tween(win, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 switchTab("farm")
 updEggList()
 updateStatusBadge()
-notify("Kaisar v27 · мгновенный TP", C.accent)
+notify("Kaisar v28 · полный hold", C.accent)
 
--- AUTO SCAN
 task.delay(1.2, function()
     pcall(function()
         showLoadOverlay()
         S.ScanStats._scanStart = tick()
-        loadSub.Text = "первый запуск"
-
         local n = scanEggsProgressive(function(i, total, found)
             updateLoadProgress(i, total, found)
         end)
-
         if not S.SpawnPos then
-            if autoSpawn() then
-                pcall(updSpawnBadge)
-                loadSub.Text = "Спавн авто-найден"
-            end
+            if autoSpawn() then pcall(updSpawnBadge) end
         end
-
         hideLoadOverlay()
         updEggList()
         updateStatusBadge()
-
         if n > 0 then
             notify(("Найдено %d яиц. Жми СОБРАТЬ"):format(n), C.green)
-            log(("Автоскан: %d яиц в %dм"):format(n, S.ScanRange), C.green)
         else
             notify(("0 яиц. Радиус %dм"):format(S.ScanRange), C.gold)
         end
-        if not S.SpawnPos then
-            notify("Спавн не найден — жми 📍", C.gold)
-        end
+        if not S.SpawnPos then notify("Спавн не найден — жми 📍", C.gold) end
     end)
 end)
 
 end)
 
 if ok then
-    print("[Kaisar Lite v27] ✓ OK")
+    print("[Kaisar Lite v28] ✓ OK")
 else
-    warn("[Kaisar Lite v27] FATAL: " .. tostring(err))
+    warn("[Kaisar Lite v28] FATAL: " .. tostring(err))
     if debug and debug.traceback then warn(debug.traceback()) end
 end
