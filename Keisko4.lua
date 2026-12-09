@@ -17,7 +17,6 @@ end
 
 local PlayerGui = getPG()
 if not PlayerGui then
-    -- ждём PlayerGui, если персонаж ещё не прогрузился
     local t0 = tick()
     repeat task.wait(0.1); PlayerGui = getPG() until PlayerGui or tick() - t0 > 10
 end
@@ -86,8 +85,8 @@ local S = {
     AutoThread = nil,
     Total = 0,
     Fail = 0,
-    SpawnPos = nil,   -- запомненный спавн (Vector3)
-    ReturnAfterEach = true, -- возврат на спавн после каждого яйца
+    SpawnPos = nil,
+    ReturnAfterEach = true,
     kw = {"egg","pet","monster","animal","creature","dragon","unicorn","phoenix","slime","chick","mob","beast"},
 }
 
@@ -278,7 +277,7 @@ local function log(msg)
     print("[Kaisar] " .. tostring(msg))
 end
 
--- ═════════ STEAL ONE (take → back to spawn) ═════════
+-- ═════════ STEAL ONE ═════════
 local function stealOne(egg)
     if not egg or not egg.obj or not egg.obj.Parent then return false end
     log(("TP → %s (%.0fm)"):format(egg.name, egg.dist))
@@ -509,7 +508,7 @@ mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(
 local function notify(text, color)
     local c = mk("Frame", { Size = UDim2.new(1, 0, 0, 34), Position = UDim2.new(1, 300, 0, 0),
         BackgroundColor3 = C.card2, BorderSizePixel = 0, ZIndex = 21 }, nHost)
-    round(c, 8); stroke(c, color or C.accent, 1, 0.2)
+    round(c, 8); stroke(c, color or C.accent, 1)
     local bar = mk("Frame", { Size = UDim2.new(0, 3, 0, 22), Position = UDim2.new(0, 8, 0.5, -11),
         BackgroundColor3 = color or C.accent, BorderSizePixel = 0, ZIndex = 22 }, c)
     round(bar, 2)
@@ -565,7 +564,7 @@ button(content, "↩ Вернуться на спавн", C.cyan, function()
     notify("На спавне", C.cyan)
 end, 10)
 
-local returnToggle = toggle(content, "Возврат на спавн после каждого яйца", true, function(on)
+toggle(content, "Возврат на спавн после каждого яйца", true, function(on)
     S.ReturnAfterEach = on
 end, 11)
 
@@ -582,4 +581,9 @@ end, 14)
 button(content, "💨 Tween (плавно)", C.cyan, function()
     S.TPMode = "tween"; tpmodeStatus.Text = "Режим: Tween"; tpmodeStatus.TextColor3 = C.cyan
 end, 15)
-button(content, "⚡ Instant (быстро)", C.gold,
+button(content, "⚡ Instant (быстро)", C.gold, function()
+    S.TPMode = "instant"; tpmodeStatus.Text = "Режим: Instant"; tpmodeStatus.TextColor3 = C.gold
+end, 16)
+
+slider(content, "WalkSpeed boost (для MoveTo)", 100, 3000, 500, function(v)
+    S.Walk
