@@ -1,7 +1,7 @@
 -- Luau, Roblox executor, client-side
--- Kaisar Lite v3 — Steal Egg с 3 режимами TP + Anti-Lagback
+-- Kaisar Lite v4 — Scan all eggs, steal all, speed/jump до 10000
 
-print("[Kaisar Lite] BOOT v3")
+print("[Kaisar Lite v4] BOOT")
 local ok, err = pcall(function()
 
 local Players = game:GetService("Players")
@@ -66,19 +66,17 @@ end
 local S = {
     Speed = {on = false, val = 100, conn = nil},
     Jump = {on = false, val = 300, conn = nil},
-    Spawn = nil,
-    StealRange = 500,
-    StealTotal = 0,
-    StealFail = 0,
-    AutoSteal = false,
-    AutoThread = nil,
-    TPMode = "moveto",  -- "moveto" | "tween" | "instant"
+    Eggs = {},
+    ScanRange = 2000,
+    StealRange = 2000,
+    TPMode = "moveto",
+    WalkBoost = 500,
     TweenSpeed = 500,
     MoveTimeout = 5,
-    WalkBoost = 500,
-    AntiLagback = false,
-    LagbackConn = nil,
-    SavedPos = nil,
+    Auto = false,
+    AutoThread = nil,
+    Total = 0,
+    Fail = 0,
     kw = {"egg","pet","monster","animal","creature","dragon","unicorn","phoenix","slime","chick","mob","beast"},
 }
 
@@ -110,21 +108,18 @@ local function setJump(on, val)
     end)
 end
 
--- ═════════ 3 РЕЖИМА TP ═════════
+-- ═════════ TP MODES ═════════
 local function tpMoveTo(targetPos, timeout)
     timeout = timeout or S.MoveTimeout
-    local hum = getHum()
-    if not hum then return false end
+    local hum = getHum(); if not hum then return false end
     local oldSpeed = hum.WalkSpeed
-    -- Boost speed на время движения
     hum.WalkSpeed = S.WalkBoost
     hum:MoveTo(targetPos)
-    local startTime = tick()
+    local st = tick()
     local r = getRoot()
-    while tick() - startTime < timeout do
+    while tick() - st < timeout do
         if not r or not r.Parent then break end
-        local dist = (r.Position - targetPos).Magnitude
-        if dist < 6 then break end
+        if (r.Position - targetPos).Magnitude < 8 then break end
         task.wait(0.05)
     end
     hum.WalkSpeed = S.Speed.on and S.Speed.val or oldSpeed
@@ -133,8 +128,7 @@ end
 
 local function tpTween(targetPos, speed)
     speed = speed or S.TweenSpeed
-    local r = getRoot()
-    if not r then return false end
+    local r = getRoot(); if not r then return false end
     local dist = (r.Position - targetPos).Magnitude
     if dist < 1 then return true end
     local duration = dist / speed
@@ -147,45 +141,18 @@ local function tpTween(targetPos, speed)
 end
 
 local function tpInstant(targetPos)
-    local r = getRoot()
-    if r then r.CFrame = CFrame.new(targetPos) end
+    local r = getRoot(); if r then r.CFrame = CFrame.new(targetPos) end
     return true
 end
 
 local function tpTo(targetPos)
     if not targetPos then return false end
-    if S.TPMode == "moveto" then
-        return tpMoveTo(targetPos)
-    elseif S.TPMode == "tween" then
-        return tpTween(targetPos)
-    else
-        return tpInstant(targetPos)
-    end
+    if S.TPMode == "moveto" then return tpMoveTo(targetPos)
+    elseif S.TPMode == "tween" then return tpTween(targetPos)
+    else return tpInstant(targetPos) end
 end
 
--- ═════════ ANTI-LAGBACK ═════════
--- Хук: если сервер дёргает позицию назад во время операции — возвращаем
-local function setAntiLagback(on)
-    S.AntiLagback = on
-    if S.LagbackConn then S.LagbackConn:Disconnect(); S.LagbackConn = nil end
-    if not on then return end
-    -- Следим за позицией root — если резко меняется назад, возвращаем
-    local lastPos = nil
-    S.LagbackConn = RunService.Heartbeat:Connect(function()
-        local r = getRoot()
-        if not r then return end
-        if S.SavedPos then
-            local diff = (r.Position - S.SavedPos).Magnitude
-            -- если позиция сильно отличается от той что мы задали — значит откат
-            if diff > 100 then
-                pcall(function() r.CFrame = CFrame.new(S.SavedPos) end)
-            end
-        end
-        lastPos = r.Position
-    end)
-end
-
--- ═════════ STEAL EGG ═════════
+-- ═════════ SCAN ═════════
 local function isEgg(o)
     local ln = string.lower(o.Name)
     for _, k in ipairs(S.kw) do
@@ -202,9 +169,13 @@ local function isEgg(o)
     return false
 end
 
-local function scanEggs()
-    local found = {}
-    local r = getRoot(); if not r then return found end
+local EggRows = {} -- UI элементы
+local eggListScroll
+local scanLabel
+
+local function scanAll()
+    S.Eggs = {}
+    local r = getRoot(); if not r then return {} end
     local myPos = r.Position
     for _, o in ipairs(WS:GetDescendants()) do
         if (not LP.Character or not o:IsDescendantOf(LP.Character))
@@ -213,16 +184,17 @@ local function scanEggs()
             local p = objPos(o)
             if p then
                 local d = (p - myPos).Magnitude
-                if d <= S.StealRange then
-                    table.insert(found, {obj=o, pos=p, dist=d, name=o.Name})
+                if d <= S.ScanRange then
+                    table.insert(S.Eggs, {obj=o, pos=p, dist=d, name=o.Name})
                 end
             end
         end
     end
-    table.sort(found, function(a,b) return a.dist < b.dist end)
-    return found
+    table.sort(S.Eggs, function(a,b) return a.dist < b.dist end)
+    return S.Eggs
 end
 
+-- ═════════ GRAB ═════════
 local function grabEgg(o)
     if not o or not o.Parent then return false end
     local before = countTools()
@@ -255,30 +227,63 @@ local function grabEgg(o)
     return countTools() > before
 end
 
-local function stealOnce()
-    local eggs = scanEggs()
-    if #eggs == 0 then return false, "Нет яиц в радиусе" end
-    local egg = eggs[1]
-    local r = getRoot()
-    if not r then return false, "Нет персонажа" end
+-- ═════════ UI LOG ═════════
+local logLbl
+local logLines = {}
+local function log(msg, color)
+    table.insert(logLines, 1, tostring(msg))
+    if #logLines > 30 then table.remove(logLines) end
+    if logLbl then
+        pcall(function()
+            local arr = {}
+            for i = 1, math.min(#logLines, 20) do table.insert(arr, logLines[i]) end
+            logLbl.Text = table.concat(arr, "\n")
+        end)
+    end
+    print("[Kaisar] " .. tostring(msg))
+end
 
-    -- TP к яйцу (по режиму)
-    if S.AntiLagback then S.SavedPos = egg.pos + Vector3.new(0, 4, 0) end
+-- ═════════ STEAL ONE ═════════
+local function stealOne(egg)
+    if not egg or not egg.obj or not egg.obj.Parent then return false end
+    log(("TP → %s (%.0fm)"):format(egg.name, egg.dist), C.cyan)
     tpTo(egg.pos + Vector3.new(0, 4, 0))
     task.wait(0.2)
-
-    local grabbed = grabEgg(egg.obj)
-
-    -- TP на спавн
-    task.wait(0.1)
-    if S.Spawn then
-        if S.AntiLagback then S.SavedPos = S.Spawn.Position + Vector3.new(0, 3, 0) end
-        tpTo(S.Spawn.Position + Vector3.new(0, 3, 0))
+    local okG = grabEgg(egg.obj)
+    if okG then
+        log(("  ✓ %s"):format(egg.name), C.green)
+        S.Total = S.Total + 1
+    else
+        log(("  ✗ %s"):format(egg.name), C.gold)
+        S.Fail = S.Fail + 1
     end
-    task.wait(0.1)
-    if S.AntiLagback then S.SavedPos = nil end
+    return okG
+end
 
-    return grabbed, egg.name
+-- ═════════ STEAL ALL ═════════
+local function stealAll()
+    if S.AutoThread then return end
+    if #S.Eggs == 0 then
+        scanAll()
+        if #S.Eggs == 0 then log("Нет яиц в радиусе", C.gold); return end
+    end
+    S.Auto = true
+    S.Total = 0
+    S.Fail = 0
+    log(("═══ СТАРТ: %d яиц ═══"):format(#S.Eggs), C.accent)
+
+    S.AutoThread = task.spawn(function()
+        for i, e in ipairs(S.Eggs) do
+            if not S.Auto then break end
+            if e.obj and e.obj.Parent then
+                stealOne(e)
+                task.wait(0.1)
+            end
+        end
+        log(("═══ END: %d собрано, %d фейлов ═══"):format(S.Total, S.Fail), C.accent)
+        S.Auto = false
+        S.AutoThread = nil
+    end)
 end
 
 -- ═════════ GUI ═════════
@@ -287,47 +292,35 @@ gui.Name = "KaisarLite"; gui.ResetOnSpawn = false; gui.DisplayOrder = 100
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Global; gui.Parent = PlayerGui
 
 local win = mk("Frame", {
-    Size = UDim2.new(0, 440, 0, 640), Position = UDim2.new(0.5, -220, 0.5, -320),
+    Size = UDim2.new(0, 460, 0, 700), Position = UDim2.new(0.5, -230, 0.5, -350),
     BackgroundColor3 = C.bg, BorderSizePixel = 0, Active = true, ClipsDescendants = true, ZIndex = 1,
 }, gui)
 round(win, 14); stroke(win, C.border, 1)
 
 local header = mk("Frame", { Size = UDim2.new(1, 0, 0, 52), BackgroundColor3 = C.card, BorderSizePixel = 0, ZIndex = 2 }, win)
 round(header, 14)
-mk("Frame", {
-    Size = UDim2.new(1, 0, 0, 20), Position = UDim2.new(0, 0, 1, -20),
-    BackgroundColor3 = C.card, BorderSizePixel = 0, ZIndex = 2,
-}, header)
+mk("Frame", { Size = UDim2.new(1, 0, 0, 20), Position = UDim2.new(0, 0, 1, -20),
+    BackgroundColor3 = C.card, BorderSizePixel = 0, ZIndex = 2 }, header)
 
-local logo = mk("Frame", {
-    Size = UDim2.new(0, 32, 0, 32), Position = UDim2.new(0, 12, 0, 10),
-    BackgroundColor3 = C.accent, BorderSizePixel = 0, ZIndex = 3,
-}, header)
+local logo = mk("Frame", { Size = UDim2.new(0, 32, 0, 32), Position = UDim2.new(0, 12, 0, 10),
+    BackgroundColor3 = C.accent, BorderSizePixel = 0, ZIndex = 3 }, header)
 round(logo, 8); gradient(logo, C.accent, C.accent2)
-mk("TextLabel", {
-    Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "K",
-    TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBlack, TextSize = 18, ZIndex = 4,
-}, logo)
+mk("TextLabel", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "K",
+    TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBlack, TextSize = 18, ZIndex = 4 }, logo)
 
-mk("TextLabel", {
-    Size = UDim2.new(0, 300, 0, 22), Position = UDim2.new(0, 54, 0, 10),
-    BackgroundTransparency = 1, Text = "Kaisar Lite v3",
+mk("TextLabel", { Size = UDim2.new(0, 300, 0, 22), Position = UDim2.new(0, 54, 0, 10),
+    BackgroundTransparency = 1, Text = "Kaisar Lite v4",
     TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 16,
-    TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3,
-}, header)
-mk("TextLabel", {
-    Size = UDim2.new(0, 300, 0, 14), Position = UDim2.new(0, 54, 0, 30),
-    BackgroundTransparency = 1, Text = "speed · jump · steal (bypass)",
+    TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, header)
+mk("TextLabel", { Size = UDim2.new(0, 300, 0, 14), Position = UDim2.new(0, 54, 0, 30),
+    BackgroundTransparency = 1, Text = "steal all eggs · speed · jump",
     TextColor3 = C.dim, Font = Enum.Font.Gotham, TextSize = 10,
-    TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3,
-}, header)
+    TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, header)
 
-local closeBtn = mk("TextButton", {
-    Size = UDim2.new(0, 28, 0, 28), Position = UDim2.new(1, -36, 0.5, -14),
+local closeBtn = mk("TextButton", { Size = UDim2.new(0, 28, 0, 28), Position = UDim2.new(1, -36, 0.5, -14),
     BackgroundColor3 = C.red, BorderSizePixel = 0, Text = "X",
     TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 14,
-    AutoButtonColor = false, Active = true, ZIndex = 3,
-}, header)
+    AutoButtonColor = false, Active = true, ZIndex = 3 }, header)
 round(closeBtn, 6)
 closeBtn.MouseButton1Click:Connect(function() gui:Destroy() end)
 
@@ -336,9 +329,7 @@ do
     header.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 then drag = true; ds = i.Position; sp = win.Position end
     end)
-    UIS.InputEnded:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 then drag = false end
-    end)
+    UIS.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then drag = false end end)
     UIS.InputChanged:Connect(function(i)
         if drag and i.UserInputType == Enum.UserInputType.MouseMovement then
             local d = i.Position - ds
@@ -400,8 +391,7 @@ local function toggle(parent, label, init, cb, order)
     return st
 end
 
-local function slider(parent, label, minv, maxv, def, cb, order, step)
-    step = step or 1
+local function slider(parent, label, minv, maxv, def, cb, order)
     local card = mk("Frame", { Size = UDim2.new(1, 0, 0, 54), BackgroundColor3 = C.card,
         BorderSizePixel = 0, LayoutOrder = order or 0, ZIndex = 3 }, parent)
     round(card, 8); stroke(card, C.border, 1)
@@ -428,12 +418,11 @@ local function slider(parent, label, minv, maxv, def, cb, order, step)
     local function setX(x)
         local pct = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
         local val = minv + (maxv - minv) * pct
-        val = math.floor(val / step) * step
-        st.Value = val
+        st.Value = math.floor(val)
         fill.Size = UDim2.new(pct, 0, 1, 0)
         knob.Position = UDim2.new(pct, -7, 0.5, -7)
-        vlbl.Text = tostring(math.floor(val))
-        pcall(cb, val)
+        vlbl.Text = tostring(st.Value)
+        pcall(cb, st.Value)
     end
     do
         local pct = (def - minv) / (maxv - minv)
@@ -471,16 +460,6 @@ local function button(parent, label, color, cb, order, height)
     return b
 end
 
-local function status(parent, order)
-    local lbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = C.card2,
-        BorderSizePixel = 0, Text = "Готов", TextColor3 = C.dim,
-        Font = Enum.Font.Code, TextSize = 10,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        LayoutOrder = order or 0, ZIndex = 3 }, parent)
-    round(lbl, 6); stroke(lbl, C.border, 1); pad(lbl, 6)
-    return lbl
-end
-
 -- Notifications
 local nHost = mk("Frame", { Size = UDim2.new(0, 260, 0, 100), Position = UDim2.new(1, -280, 0, 60),
     BackgroundTransparency = 1, ZIndex = 20 }, gui)
@@ -506,7 +485,7 @@ local function notify(text, color)
     end)
 end
 
--- ═════════ BUILD UI ═════════
+-- ═════════ UI BUILD ═════════
 section("Скорость", "⚡", 1)
 local speedSlider = slider(content, "WalkSpeed", 16, 10000, 100, function(v)
     if S.Speed.on then setSpeed(true, v) end
@@ -519,152 +498,134 @@ local jumpSlider = slider(content, "JumpPower", 50, 10000, 300, function(v)
 end, 5)
 toggle(content, "Jumphack", false, function(on) setJump(on, jumpSlider.Value) end, 6)
 
-section("Режим TP (обход анти-ТП)", "🚀", 7)
-local tpmodeStatus = mk("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.card2, BorderSizePixel = 0,
-    Text = "Режим: MoveTo (пешком, безопасный)",
-    TextColor3 = C.green, Font = Enum.Font.GothamSemibold, TextSize = 11,
-    TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 8, ZIndex = 3,
-}, content)
+section("Режим TP", "🚀", 7)
+local tpmodeStatus = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = C.card2,
+    BorderSizePixel = 0, Text = "Режим: MoveTo (безопасный)", TextColor3 = C.green,
+    Font = Enum.Font.GothamSemibold, TextSize = 11,
+    TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 8, ZIndex = 3 }, content)
 round(tpmodeStatus, 6); stroke(tpmodeStatus, C.border, 1); pad(tpmodeStatus, 6)
 
-local function setTPMode(mode, label, color)
-    S.TPMode = mode
-    tpmodeStatus.Text = "Режим: " .. label
-    tpmodeStatus.TextColor3 = color
-end
-button(content, "🚶 MoveTo (пешком — античит не палит)", C.green, function()
-    setTPMode("moveto", "MoveTo (безопасный)", C.green)
+button(content, "🚶 MoveTo (античит не палит)", C.green, function()
+    S.TPMode = "moveto"; tpmodeStatus.Text = "Режим: MoveTo"; tpmodeStatus.TextColor3 = C.green
 end, 9)
-button(content, "💨 Tween (плавно — для средних)", C.cyan, function()
-    setTPMode("tween", "Tween (плавный)", C.cyan)
+button(content, "💨 Tween (плавно)", C.cyan, function()
+    S.TPMode = "tween"; tpmodeStatus.Text = "Режим: Tween"; tpmodeStatus.TextColor3 = C.cyan
 end, 10)
-button(content, "⚡ Instant (для слабых античитов)", C.gold, function()
-    setTPMode("instant", "Instant (быстрый)", C.gold)
+button(content, "⚡ Instant (быстро)", C.gold, function()
+    S.TPMode = "instant"; tpmodeStatus.Text = "Режим: Instant"; tpmodeStatus.TextColor3 = C.gold
 end, 11)
 
-slider(content, "WalkSpeed boost (для MoveTo)", 100, 2000, 500, function(v)
+slider(content, "WalkSpeed boost (для MoveTo)", 100, 3000, 500, function(v)
     S.WalkBoost = v
 end, 12)
-slider(content, "Tween speed (studs/sec)", 100, 2000, 500, function(v)
+slider(content, "Tween speed", 100, 3000, 500, function(v)
     S.TweenSpeed = v
 end, 13)
 
-section("Anti-Lagback", "🛡", 14)
-toggle(content, "Anti-Lagback (блокирует откат)", false, function(on)
-    setAntiLagback(on)
-    notify(on and "Anti-Lagback ON" or "Anti-Lagback OFF", on and C.green or C.red)
-end, 15)
+section("Сканер яиц", "🔍", 14)
 
-section("Украсть яйцо", "🥚", 16)
+scanLabel = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = C.card2,
+    BorderSizePixel = 0, Text = "Яиц найдено: 0", TextColor3 = C.dim,
+    Font = Enum.Font.Code, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left,
+    LayoutOrder = 15, ZIndex = 3 }, content)
+round(scanLabel, 6); stroke(scanLabel, C.border, 1); pad(scanLabel, 6)
 
-local spawnStatus = mk("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = C.card2, BorderSizePixel = 0,
-    Text = "Спавн: не задан", TextColor3 = C.dim, Font = Enum.Font.Code, TextSize = 10,
-    TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 17, ZIndex = 3,
-}, content)
-round(spawnStatus, 6); stroke(spawnStatus, C.border, 1); pad(spawnStatus, 6)
+slider(content, "Радиус скана (м)", 100, 5000, 2000, function(v)
+    S.ScanRange = v
+    S.StealRange = v
+end, 16)
 
-local function updateSpawnLabel()
-    if S.Spawn then
-        spawnStatus.Text = ("Спавн: X=%.0f Y=%.0f Z=%.0f"):format(S.Spawn.X, S.Spawn.Y, S.Spawn.Z)
-        spawnStatus.TextColor3 = C.green
-    else
-        spawnStatus.Text = "Спавн: не задан"
-        spawnStatus.TextColor3 = C.dim
+local function renderEggs()
+    for _, c in ipairs(eggListScroll:GetChildren()) do
+        if not c:IsA("UIListLayout") and not c:IsA("UIPadding") then c:Destroy() end
+    end
+    EggRows = {}
+
+    for i, e in ipairs(S.Eggs) do
+        if i > 50 then break end
+        local row = mk("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.card2,
+            BorderSizePixel = 0, ZIndex = 4 }, eggListScroll)
+        round(row, 4); stroke(row, C.border, 1)
+
+        mk("TextLabel", { Size = UDim2.new(0, 24, 1, 0), Position = UDim2.new(0, 4, 0, 0),
+            BackgroundTransparency = 1, Text = tostring(i), TextColor3 = C.dim,
+            Font = Enum.Font.Code, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 5 }, row)
+
+        mk("TextLabel", { Size = UDim2.new(0.5, 0, 1, 0), Position = UDim2.new(0, 30, 0, 0),
+            BackgroundTransparency = 1, Text = e.name, TextColor3 = C.text,
+            Font = Enum.Font.GothamSemibold, TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5 }, row)
+
+        mk("TextLabel", { Size = UDim2.new(0, 60, 1, 0), Position = UDim2.new(1, -120, 0, 0),
+            BackgroundTransparency = 1, Text = ("%.0fm"):format(e.dist),
+            TextColor3 = e.dist < 100 and C.green or C.gold,
+            Font = Enum.Font.Code, TextSize = 10,
+            TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5 }, row)
+
+        local goBtn = mk("TextButton", { Size = UDim2.new(0, 54, 0, 20), Position = UDim2.new(1, -56, 0.5, -10),
+            BackgroundColor3 = C.accent, BorderSizePixel = 0, Text = "Взять",
+            TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 9,
+            AutoButtonColor = false, Active = true, ZIndex = 5 }, row)
+        round(goBtn, 4)
+        goBtn.MouseButton1Click:Connect(function()
+            if not e.obj or not e.obj.Parent then notify("Уже собрано", C.gold); return end
+            task.spawn(function() stealOne(e) end)
+        end)
     end
 end
 
-button(content, "📍 Запомнить спавн", C.cyan, function()
-    local r = getRoot()
-    if not r then return end
-    S.Spawn = r.CFrame
-    updateSpawnLabel()
-    notify("Спавн сохранён", C.green)
-end, 18)
+button(content, "🔍 Сканировать яйца", C.accent, function()
+    scanAll()
+    scanLabel.Text = "Яиц найдено: " .. #S.Eggs
+    scanLabel.TextColor3 = #S.Eggs > 0 and C.green or C.gold
+    renderEggs()
+    notify(("Найдено: %d"):format(#S.Eggs), C.green)
+end, 17)
 
-button(content, "🏠 TP на спавн сейчас", C.accent, function()
-    if not S.Spawn then notify("Спавн не задан", C.gold); return end
-    tpTo(S.Spawn.Position + Vector3.new(0, 3, 0))
-    notify("TP на спавн", C.green)
-end, 19)
+eggListScroll = mk("ScrollingFrame", { Size = UDim2.new(1, 0, 0, 200),
+    BackgroundColor3 = C.card, BorderSizePixel = 0,
+    CanvasSize = UDim2.new(0,0,0,0), ScrollBarThickness = 3,
+    ScrollBarImageColor3 = C.accent, LayoutOrder = 18, ZIndex = 3 }, content)
+round(eggListScroll, 6); stroke(eggListScroll, C.border, 1); pad(eggListScroll, 4)
+pcall(function() eggListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y end)
+mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }, eggListScroll)
 
-slider(content, "Радиус поиска (м)", 50, 2000, 500, function(v)
-    S.StealRange = v
-end, 20)
+section("Украсть", "🥚", 19)
 
-local stealStatus = status(content, 21)
-
-button(content, "🥚 УКРАСТЬ ЯЙЦО", C.green, function()
-    if not S.Spawn then notify("Сначала запомни спавн!", C.gold); return end
-    stealStatus.Text = "Ищу яйцо..."
-    stealStatus.TextColor3 = C.cyan
-    task.spawn(function()
-        local ok2, name = stealOnce()
-        if ok2 then
-            stealStatus.Text = "✓ Украл: " .. tostring(name)
-            stealStatus.TextColor3 = C.green
-            notify("✓ " .. tostring(name), C.green)
-            S.StealTotal = S.StealTotal + 1
-        else
-            stealStatus.Text = "✗ " .. tostring(name)
-            stealStatus.TextColor3 = C.gold
-            notify(tostring(name), C.gold)
-        end
-    end)
-end, 22, 50)
-
-button(content, "▶ AUTO STEAL (цикл)", C.gold, function()
-    if S.AutoSteal then
-        S.AutoSteal = false
-        if S.AutoThread then pcall(task.cancel, S.AutoThread); S.AutoThread = nil end
-        notify("Auto STOP", C.red)
-        return
+local stealBtn = button(content, "🥚 УКРАСТЬ ВСЁ СРАЗУ", C.green, function()
+    if S.AutoThread then notify("Уже идёт", C.gold); return end
+    if #S.Eggs == 0 then
+        scanAll()
+        renderEggs()
+        scanLabel.Text = "Яиц найдено: " .. #S.Eggs
+        if #S.Eggs == 0 then notify("Нет яиц. Сканируй", C.gold); return end
     end
-    if not S.Spawn then notify("Сначала запомни спавн!", C.gold); return end
-    S.AutoSteal = true
-    S.StealTotal = 0
-    S.StealFail = 0
-    notify("AUTO STEAL START", C.green)
-    S.AutoThread = task.spawn(function()
-        while S.AutoSteal do
-            local ok2, name = stealOnce()
-            if ok2 then
-                S.StealTotal = S.StealTotal + 1
-                stealStatus.Text = ("✓ %s | total: %d"):format(tostring(name), S.StealTotal)
-                stealStatus.TextColor3 = C.green
-            else
-                S.StealFail = S.StealFail + 1
-                stealStatus.Text = ("✗ %s | fail: %d"):format(tostring(name), S.StealFail)
-                stealStatus.TextColor3 = C.gold
-                if S.StealFail >= 5 then
-                    S.AutoSteal = false
-                    notify("Auto STOP: 5 фейлов", C.red)
-                    break
-                end
-            end
-            task.wait(0.3)
-        end
-        S.AutoThread = nil
-    end)
-end, 23, 44)
+    notify("Собираю ВСЁ: " .. #S.Eggs .. " яиц", C.green)
+    stealAll()
+end, 20, 50)
 
 button(content, "⏹ СТОП", C.red, function()
-    S.AutoSteal = false
+    S.Auto = false
     if S.AutoThread then pcall(task.cancel, S.AutoThread); S.AutoThread = nil end
-    stealStatus.Text = "Остановлено"
-    stealStatus.TextColor3 = C.red
-end, 24)
+    notify("Стоп", C.red)
+end, 21)
 
-updateSpawnLabel()
-notify("Kaisar Lite v3 загружен", C.accent)
-task.delay(0.5, function() notify("Для Steal an Egg: MoveTo режим", C.cyan) end)
+section("Лог", "📜", 22)
+logLbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 180), BackgroundColor3 = C.card2,
+    BorderSizePixel = 0, Text = "Жду действий...", TextColor3 = C.text,
+    Font = Enum.Font.Code, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
+    TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true,
+    LayoutOrder = 23, ZIndex = 3 }, content)
+round(logLbl, 6); stroke(logLbl, C.border, 1); pad(logLbl, 6)
+
+notify("Kaisar v4 загружен", C.accent)
+task.delay(0.5, function() notify("Сканируй → УКРАСТЬ ВСЁ", C.cyan) end)
 
 end)
 
 if ok then
-    print("[Kaisar Lite] ✓ v3 работает")
+    print("[Kaisar Lite v4] ✓ OK")
 else
-    warn("[Kaisar Lite] FATAL: "..tostring(err))
+    warn("[Kaisar Lite v4] FATAL: "..tostring(err))
     if debug and debug.traceback then warn(debug.traceback()) end
 end
