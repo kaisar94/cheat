@@ -586,4 +586,119 @@ button(content, "⚡ Instant (быстро)", C.gold, function()
 end, 16)
 
 slider(content, "WalkSpeed boost (для MoveTo)", 100, 3000, 500, function(v)
-    S.Walk
+    S.WalkBoost = v
+end, 17)
+slider(content, "Tween speed", 100, 3000, 500, function(v)
+    S.TweenSpeed = v
+end, 18)
+
+section("Сканер яиц", "🔍", 19)
+
+scanLabel = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = C.card2,
+    BorderSizePixel = 0, Text = "Яиц найдено: 0", TextColor3 = C.dim,
+    Font = Enum.Font.Code, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left,
+    LayoutOrder = 20, ZIndex = 3 }, content)
+round(scanLabel, 6); stroke(scanLabel, C.border, 1); pad(scanLabel, 6)
+
+slider(content, "Радиус скана (м)", 100, 5000, 2000, function(v)
+    S.ScanRange = v
+end, 21)
+
+local function renderEggs()
+    for _, c in ipairs(eggListScroll:GetChildren()) do
+        if not c:IsA("UIListLayout") and not c:IsA("UIPadding") then c:Destroy() end
+    end
+    EggRows = {}
+
+    for i, e in ipairs(S.Eggs) do
+        if i > 50 then break end
+        local row = mk("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.card2,
+            BorderSizePixel = 0, ZIndex = 4 }, eggListScroll)
+        round(row, 4); stroke(row, C.border, 1)
+
+        mk("TextLabel", { Size = UDim2.new(0, 24, 1, 0), Position = UDim2.new(0, 4, 0, 0),
+            BackgroundTransparency = 1, Text = tostring(i), TextColor3 = C.dim,
+            Font = Enum.Font.Code, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 5 }, row)
+
+        mk("TextLabel", { Size = UDim2.new(0.5, 0, 1, 0), Position = UDim2.new(0, 30, 0, 0),
+            BackgroundTransparency = 1, Text = e.name, TextColor3 = C.text,
+            Font = Enum.Font.GothamSemibold, TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5 }, row)
+
+        mk("TextLabel", { Size = UDim2.new(0, 60, 1, 0), Position = UDim2.new(1, -120, 0, 0),
+            BackgroundTransparency = 1, Text = ("%.0fm"):format(e.dist),
+            TextColor3 = e.dist < 100 and C.green or C.gold,
+            Font = Enum.Font.Code, TextSize = 10,
+            TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5 }, row)
+
+        local goBtn = mk("TextButton", { Size = UDim2.new(0, 54, 0, 20), Position = UDim2.new(1, -56, 0.5, -10),
+            BackgroundColor3 = C.accent, BorderSizePixel = 0, Text = "Взять",
+            TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 9,
+            AutoButtonColor = false, Active = true, ZIndex = 5 }, row)
+        round(goBtn, 4)
+        goBtn.MouseButton1Click:Connect(function()
+            if not e.obj or not e.obj.Parent then notify("Уже собрано", C.gold); return end
+            task.spawn(function() stealOne(e) end)
+        end)
+    end
+end
+
+button(content, "🔍 Сканировать яйца", C.accent, function()
+    scanAll()
+    scanLabel.Text = "Яиц найдено: " .. #S.Eggs
+    scanLabel.TextColor3 = #S.Eggs > 0 and C.green or C.gold
+    renderEggs()
+    notify(("Найдено: %d"):format(#S.Eggs), C.green)
+end, 22)
+
+eggListScroll = mk("ScrollingFrame", { Size = UDim2.new(1, 0, 0, 200),
+    BackgroundColor3 = C.card, BorderSizePixel = 0,
+    CanvasSize = UDim2.new(0,0,0,0), ScrollBarThickness = 3,
+    ScrollBarImageColor3 = C.accent, LayoutOrder = 23, ZIndex = 3 }, content)
+round(eggListScroll, 6); stroke(eggListScroll, C.border, 1); pad(eggListScroll, 4)
+pcall(function() eggListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y end)
+mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }, eggListScroll)
+
+section("Украсть", "🥚", 24)
+
+button(content, "🥚 УКРАСТЬ ВСЁ СРАЗУ", C.green, function()
+    if S.AutoThread then notify("Уже идёт", C.gold); return end
+    if not S.SpawnPos then
+        notify("Спавн не запомнен — жми «Запомнить спавн»", C.gold)
+        return
+    end
+    if #S.Eggs == 0 then
+        scanAll()
+        renderEggs()
+        scanLabel.Text = "Яиц найдено: " .. #S.Eggs
+        if #S.Eggs == 0 then notify("Нет яиц. Сканируй", C.gold); return end
+    end
+    notify("Собираю ВСЁ: " .. #S.Eggs .. " яиц", C.green)
+    stealAll()
+end, 25, 50)
+
+button(content, "⏹ СТОП", C.red, function()
+    S.Auto = false
+    if S.AutoThread then pcall(task.cancel, S.AutoThread); S.AutoThread = nil end
+    notify("Стоп", C.red)
+end, 26)
+
+section("Лог", "📜", 27)
+logLbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 180), BackgroundColor3 = C.card2,
+    BorderSizePixel = 0, Text = "Жду действий...", TextColor3 = C.text,
+    Font = Enum.Font.Code, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
+    TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true,
+    LayoutOrder = 28, ZIndex = 3 }, content)
+round(logLbl, 6); stroke(logLbl, C.border, 1); pad(logLbl, 6)
+
+notify("Kaisar v5 загружен", C.accent)
+task.delay(0.5, function() notify("Запомни спавн → Сканируй → УКРАСТЬ ВСЁ", C.cyan) end)
+
+end)
+
+if ok then
+    print("[Kaisar Lite v5] ✓ OK")
+else
+    warn("[Kaisar Lite v5] FATAL: "..tostring(err))
+    if debug and debug.traceback then warn(debug.traceback()) end
+end
