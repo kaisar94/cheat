@@ -1,7 +1,7 @@
 -- Luau, Roblox executor, client-side
--- Kaisar Lite v7 — eggs-only per current location, batched, no spawn-bounce between eggs
+-- Kaisar Lite v9 — strict egg<N> filter, per-location batch, post-return pause, minimize, auto-repeat
 
-print("[Kaisar Lite v7] BOOT")
+print("[Kaisar Lite v9] BOOT")
 local ok, err = pcall(function()
 
 local Players = game:GetService("Players")
@@ -17,7 +17,7 @@ if not PlayerGui then
     local t0 = tick()
     repeat task.wait(0.1); PlayerGui = getPG() until PlayerGui or tick() - t0 > 10
 end
-if not PlayerGui then warn("[Kaisar Lite v7] PlayerGui недоступен"); return end
+if not PlayerGui then warn("[Kaisar Lite v9] PlayerGui недоступен"); return end
 
 for _, o in ipairs(PlayerGui:GetChildren()) do
     if o:IsA("ScreenGui") and o.Name:match("^Kaisar") then
@@ -82,43 +82,53 @@ local function objPos(o)
     local p = o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart")
     return p and p.Position
 end
-
--- верхнеуровневый контейнер в Workspace (это "локация")
+local function waitForChar(timeout)
+    timeout = timeout or 5
+    local t0 = tick()
+    while tick() - t0 < timeout do
+        if getRoot() then return true end
+        task.wait(0.1)
+    end
+    return false
+end
 local function getTopContainer(o)
-    local last = o
-    local cur = o
+    local last, cur = o, o
     while cur and cur.Parent and cur.Parent ~= WS do
-        last = cur
-        cur = cur.Parent
+        last = cur; cur = cur.Parent
     end
     if cur and cur ~= o and cur.Parent == WS then return cur end
     return nil
 end
 
--- ═════════ STATE ═════════
+-- ═════════ STRICT EGG FILTER ═════════
+-- Подходит только имя по шаблону: egg<число>
+-- примеры: egg1, egg2, egg3, egg10, egg2024, EGG7
+-- НЕ подходит: eggShell, my_egg, egg_pet, easter_egg, egg (без числа)
+local function isEgg(o)
+    local nm = o.Name
+    if type(nm) ~= "string" then return false end
+    local ln = string.lower(nm)
+    -- ^egg затем одна или более цифр, до конца (без хвостов)
+    if string.match(ln, "^egg%d+$") then return true end
+    -- на случай пробелов по краям: " egg12 "
+    local trimmed = string.match(ln, "^%s*(.-)%s*$") or ln
+    if string.match(trimmed, "^egg%d+$") then return true end
+    return false
+end
+
 local S = {
-    Speed = {on = false, val = 100, conn = nil},
-    Jump = {on = false, val = 300, conn = nil},
-    Eggs = {},
-    Locations = {},
-    CurrentLocation = nil,
-    ScanRange = 2000,
-    TPMode = "moveto",
-    WalkBoost = 500,
-    TweenSpeed = 500,
-    MoveTimeout = 5,
-    Auto = false,
-    AutoThread = nil,
-    Total = 0,
-    Fail = 0,
-    SpawnPos = nil,
-    SpawnReturnEach = false,   -- НЕ возвращаться между яйцами по умолчанию
-    SpawnReturnEnd = true,     -- возврат один раз в конце пачки
-    LocationOnly = true,       -- брать только яйца текущей локации
-    GrabTimeout = 3,           -- сколько ждать подтверждения взятия
+    Speed = {on=false, val=100, conn=nil},
+    Jump = {on=false, val=300, conn=nil},
+    Eggs = {}, Locations = {}, CurrentLocation = nil,
+    ScanRange = 2000, TPMode = "moveto",
+    WalkBoost = 500, TweenSpeed = 500, MoveTimeout = 5,
+    Auto = false, AutoThread = nil, Total = 0, Fail = 0,
+    SpawnPos = nil, SpawnReturnEach = false, SpawnReturnEnd = true,
+    LocationOnly = true, GrabTimeout = 3,
+    PostReturnDelay = 1.0, BetweenEggsDelay = 0.15,
+    AutoRepeat = false, Minimized = false,
 }
 
--- ═════════ SPEED / JUMP ═════════
 local function setSpeed(on, val)
     S.Speed.on = on
     if val then S.Speed.val = val end
@@ -146,7 +156,6 @@ local function setJump(on, val)
     end)
 end
 
--- ═════════ TP MODES ═════════
 local function tpMoveTo(targetPos, timeout)
     timeout = timeout or S.MoveTimeout
     local hum = getHum(); if not hum then return false end
@@ -172,8 +181,7 @@ local function tpTween(targetPos, speed)
     local duration = math.max(dist / speed, 0.05)
     pcall(function()
         local tw = TweenSvc:Create(r, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = CFrame.new(targetPos)})
-        tw:Play()
-        tw.Completed:Wait()
+        tw:Play(); tw.Completed:Wait()
     end)
     return true
 end
@@ -185,40 +193,22 @@ local function tpInstant(targetPos)
 end
 
 local function tpTo(targetPos)
-    if not targetPos then return false end
-    if not getRoot() then return false end
+    if not targetPos or not getRoot() then return false end
     if S.TPMode == "moveto" then return tpMoveTo(targetPos)
     elseif S.TPMode == "tween" then return tpTween(targetPos)
     else return tpInstant(targetPos) end
-end
-
--- ═════════ SCAN (strict eggs-only, per location) ═════════
-local function isEgg(o)
-    local ln = string.lower(o.Name)
-    if string.find(ln, "egg", 1, true) then return true end
-    for _, d in ipairs(o:GetDescendants()) do
-        if d:IsA("ProximityPrompt") then
-            local at = string.lower(d.ActionText or "")
-            local ot = string.lower(d.ObjectText or "")
-            if at:find("egg", 1, true) or ot:find("egg", 1, true) then return true end
-        end
-    end
-    return false
 end
 
 local EggRows = {}
 local eggListScroll
 local scanLabel
 local locLabel
+local headerSub
 
 local function scanAll()
-    S.Eggs = {}
-    S.Locations = {}
-    S.CurrentLocation = nil
+    S.Eggs = {}; S.Locations = {}; S.CurrentLocation = nil
     local r = getRoot(); if not r then return {} end
     local myPos = r.Position
-
-    -- собрать сырые яйца
     local raw = {}
     for _, o in ipairs(WS:GetDescendants()) do
         if (not LP.Character or not o:IsDescendantOf(LP.Character))
@@ -234,19 +224,13 @@ local function scanAll()
             end
         end
     end
-
-    -- сгруппировать по локациям
     local groups = {}
     for _, e in ipairs(raw) do
         local key = e.loc and e.loc.Name or "(workspace)"
-        if not groups[key] then
-            groups[key] = {name=key, loc=e.loc, eggs={}}
-        end
+        if not groups[key] then groups[key] = {name=key, loc=e.loc, eggs={}} end
         table.insert(groups[key].eggs, e)
     end
     S.Locations = groups
-
-    -- "текущая" локация = та, у которой ближайшее яйцо
     local bestName, bestDist = nil, math.huge
     for k, g in pairs(groups) do
         for _, e in ipairs(g.eggs) do
@@ -254,25 +238,19 @@ local function scanAll()
         end
     end
     S.CurrentLocation = bestName
-
-    -- фильтр по текущей локации
     if S.LocationOnly and bestName then
         for _, e in ipairs(groups[bestName].eggs) do table.insert(S.Eggs, e) end
     else
         for _, e in ipairs(raw) do table.insert(S.Eggs, e) end
     end
-
     table.sort(S.Eggs, function(a,b) return a.dist < b.dist end)
     return S.Eggs
 end
 
--- ═════════ SPAWN ═════════
 local function rememberSpawn()
-    local r = getRoot()
-    if r then S.SpawnPos = r.Position; return true end
+    local r = getRoot(); if r then S.SpawnPos = r.Position; return true end
     return false
 end
-
 local function returnToSpawnInstant()
     if not S.SpawnPos then return false end
     local r = getRoot(); if not r then return false end
@@ -280,12 +258,9 @@ local function returnToSpawnInstant()
     return true
 end
 
--- ═════════ GRAB (долгий опрос подтверждения) ═════════
 local function grabEgg(o)
     if not o or not o.Parent then return false end
     local before = countToolsTotal()
-
-    -- 1) все ProximityPrompt
     for _, d in ipairs(o:GetDescendants()) do
         if d:IsA("ProximityPrompt") and d.Enabled then
             pcall(function()
@@ -296,15 +271,11 @@ local function grabEgg(o)
             end)
         end
     end
-
-    -- 2) ClickDetector
     for _, d in ipairs(o:GetDescendants()) do
         if d:IsA("ClickDetector") and d.Enabled then
             pcall(function() fireclickdetector(d) end)
         end
     end
-
-    -- 3) touch
     local r = getRoot()
     if r then
         local part = o:IsA("BasePart") and o or (o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart"))
@@ -316,84 +287,107 @@ local function grabEgg(o)
             end)
         end
     end
-
-    -- 4) опрос подтверждения до GrabTimeout секунд
     local t0 = tick()
     while tick() - t0 < S.GrabTimeout do
         if hasToolInHand() then return true end
         if countToolsTotal() > before then return true end
-        if not o.Parent then return true end  -- яйцо исчезло из workspace = взято
+        if not o.Parent then return true end
         task.wait(0.1)
     end
     return false
 end
 
--- ═════════ UI LOG ═════════
 local logLbl
 local logLines = {}
 local function log(msg)
     table.insert(logLines, 1, tostring(msg))
-    if #logLines > 30 then table.remove(logLines) end
+    if #logLines > 40 then table.remove(logLines) end
     if logLbl then
         pcall(function()
             local arr = {}
-            for i = 1, math.min(#logLines, 20) do table.insert(arr, logLines[i]) end
+            for i = 1, math.min(#logLines, 24) do table.insert(arr, logLines[i]) end
             logLbl.Text = table.concat(arr, "\n")
         end)
     end
     print("[Kaisar] " .. tostring(msg))
 end
+local function setHeaderSub(t)
+    if headerSub then pcall(function() headerSub.Text = t end) end
+end
 
--- ═════════ STEAL ONE (no spawn-bounce on fail) ═════════
 local function stealOne(egg)
     if not egg or not egg.obj or not egg.obj.Parent then return false end
+    if not waitForChar(3) then log("нет персонажа — пропуск"); return false end
     log(("→ %s (%.0fm)"):format(egg.name, egg.dist))
     tpTo(egg.pos + Vector3.new(0, 2, 0))
     task.wait(0.1)
     local okG = grabEgg(egg.obj)
-
     if okG then
         log(("  ✓ %s"):format(egg.name))
         S.Total = S.Total + 1
-        -- опциональный возврат на спавн после каждого успеха (по умолчанию OFF)
         if S.SpawnReturnEach and S.SpawnPos then
             returnToSpawnInstant()
-            task.wait(0.05)
+            if S.PostReturnDelay > 0 then task.wait(S.PostReturnDelay) end
         end
     else
         log(("  ✗ %s (пропуск)"):format(egg.name))
         S.Fail = S.Fail + 1
-        -- НЕ возвращаемся на спавн — просто к следующему
     end
     return okG
 end
 
--- ═════════ STEAL ALL (батч по текущей локации) ═════════
 local function stealAll()
     if S.AutoThread then return end
     if #S.Eggs == 0 then
         scanAll()
-        if #S.Eggs == 0 then log("Нет яиц в радиусе"); return end
+        if #S.Eggs == 0 then log("Нет яиц egg<N> в радиусе"); return end
     end
     S.Auto = true
-    S.Total = 0
-    S.Fail = 0
-    log(("═══ СТАРТ: %d яиц @ %s ═══"):format(#S.Eggs, S.CurrentLocation or "?"))
+    S.Total = 0; S.Fail = 0
 
     S.AutoThread = task.spawn(function()
-        for _, e in ipairs(S.Eggs) do
-            if not S.Auto then break end
-            if e.obj and e.obj.Parent then
-                stealOne(e)
-                task.wait(0.05)
+        local round = 1
+        while S.Auto do
+            local total = #S.Eggs
+            log(("═══ Раунд %d: %d яиц @ %s ═══"):format(round, total, S.CurrentLocation or "?"))
+            setHeaderSub(("R%d · 0/%d"):format(round, total))
+
+            for i, e in ipairs(S.Eggs) do
+                if not S.Auto then break end
+                if e.obj and e.obj.Parent then
+                    stealOne(e)
+                    setHeaderSub(("R%d · %d/%d"):format(round, i, total))
+                    if S.BetweenEggsDelay > 0 then task.wait(S.BetweenEggsDelay) end
+                end
             end
+
+            if S.SpawnReturnEnd and S.SpawnPos then
+                log("  ↩ назад на спавн")
+                if not waitForChar(3) then log("  нет персонажа — пауза пропущена") else
+                    returnToSpawnInstant()
+                    if S.PostReturnDelay > 0 then
+                        log(("  ⏳ пауза %.1fs"):format(S.PostReturnDelay))
+                        task.wait(S.PostReturnDelay)
+                    end
+                end
+            end
+
+            if not S.Auto then break end
+            if not S.AutoRepeat then
+                log(("═══ END: %d собрано, %d пропущено ═══"):format(S.Total, S.Fail))
+                setHeaderSub(("END: %d ✓ / %d ✗"):format(S.Total, S.Fail))
+                break
+            end
+
+            scanAll()
+            if #S.Eggs == 0 then
+                log(("═══ END (нет яиц): %d собрано, %d пропущено ═══"):format(S.Total, S.Fail))
+                setHeaderSub(("END: %d ✓ / %d ✗"):format(S.Total, S.Fail))
+                break
+            end
+            round = round + 1
+            if round > 50 then log("Лимит раундов — стоп"); break end
         end
-        -- возврат на спавн один раз в конце батча
-        if S.SpawnReturnEnd and S.SpawnPos then
-            log("  ↩ назад на спавн (конец батча)")
-            returnToSpawnInstant()
-        end
-        log(("═══ END: %d собрано, %d пропущено ═══"):format(S.Total, S.Fail))
         S.Auto = false
         S.AutoThread = nil
     end)
@@ -404,8 +398,11 @@ local gui = Instance.new("ScreenGui")
 gui.Name = "KaisarLite"; gui.ResetOnSpawn = false; gui.DisplayOrder = 100
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Global; gui.Parent = PlayerGui
 
+local EXPANDED = UDim2.new(0, 460, 0, 700)
+local COLLAPSED = UDim2.new(0, 240, 0, 52)
+
 local win = mk("Frame", {
-    Size = UDim2.new(0, 460, 0, 700), Position = UDim2.new(0.5, -230, 0.5, -350),
+    Size = EXPANDED, Position = UDim2.new(0.5, -230, 0.5, -350),
     BackgroundColor3 = C.bg, BorderSizePixel = 0, Active = true, ClipsDescendants = true, ZIndex = 1,
 }, gui)
 round(win, 14); stroke(win, C.border, 1)
@@ -415,20 +412,32 @@ round(header, 14)
 mk("Frame", { Size = UDim2.new(1, 0, 0, 20), Position = UDim2.new(0, 0, 1, -20),
     BackgroundColor3 = C.card, BorderSizePixel = 0, ZIndex = 2 }, header)
 
-local logo = mk("Frame", { Size = UDim2.new(0, 32, 0, 32), Position = UDim2.new(0, 12, 0, 10),
+local logoFrame = mk("Frame", { Size = UDim2.new(0, 32, 0, 32), Position = UDim2.new(0, 12, 0, 10),
     BackgroundColor3 = C.accent, BorderSizePixel = 0, ZIndex = 3 }, header)
-round(logo, 8); gradient(logo, C.accent, C.accent2)
+round(logoFrame, 8); gradient(logoFrame, C.accent, C.accent2)
 mk("TextLabel", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "K",
-    TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBlack, TextSize = 18, ZIndex = 4 }, logo)
+    TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBlack, TextSize = 18, ZIndex = 4 }, logoFrame)
 
-mk("TextLabel", { Size = UDim2.new(0, 300, 0, 22), Position = UDim2.new(0, 54, 0, 10),
-    BackgroundTransparency = 1, Text = "Kaisar Lite v7",
+local titleLabel = mk("TextLabel", { Size = UDim2.new(0, 300, 0, 22), Position = UDim2.new(0, 54, 0, 10),
+    BackgroundTransparency = 1, Text = "Kaisar Lite v9",
     TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 16,
     TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, header)
-mk("TextLabel", { Size = UDim2.new(0, 300, 0, 14), Position = UDim2.new(0, 54, 0, 30),
-    BackgroundTransparency = 1, Text = "per-location batch · no spawn-bounce",
+
+headerSub = mk("TextLabel", { Size = UDim2.new(0, 300, 0, 14), Position = UDim2.new(0, 54, 0, 30),
+    BackgroundTransparency = 1, Text = "egg1, egg2, egg3 ... strict",
     TextColor3 = C.dim, Font = Enum.Font.Gotham, TextSize = 10,
     TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, header)
+
+local statusLabel = mk("TextLabel", { Size = UDim2.new(0, 140, 0, 18), Position = UDim2.new(0, 12, 0.5, -9),
+    BackgroundTransparency = 1, Text = "Kaisar v9 · idle",
+    TextColor3 = C.text, Font = Enum.Font.Code, TextSize = 10,
+    TextXAlignment = Enum.TextXAlignment.Left, Visible = false, ZIndex = 3 }, header)
+
+local minBtn = mk("TextButton", { Size = UDim2.new(0, 28, 0, 28), Position = UDim2.new(1, -72, 0.5, -14),
+    BackgroundColor3 = C.card2, BorderSizePixel = 0, Text = "−",
+    TextColor3 = C.text, Font = Enum.Font.GothamBlack, TextSize = 16,
+    AutoButtonColor = false, Active = true, ZIndex = 3 }, header)
+round(minBtn, 6); stroke(minBtn, C.border, 1)
 
 local closeBtn = mk("TextButton", { Size = UDim2.new(0, 28, 0, 28), Position = UDim2.new(1, -36, 0.5, -14),
     BackgroundColor3 = C.red, BorderSizePixel = 0, Text = "X",
@@ -436,6 +445,29 @@ local closeBtn = mk("TextButton", { Size = UDim2.new(0, 28, 0, 28), Position = U
     AutoButtonColor = false, Active = true, ZIndex = 3 }, header)
 round(closeBtn, 6)
 closeBtn.MouseButton1Click:Connect(function() gui:Destroy() end)
+
+local function setMinimized(v)
+    S.Minimized = v
+    if v then
+        win.Size = COLLAPSED
+        content.Visible = false
+        logoFrame.Visible = false
+        titleLabel.Visible = false
+        headerSub.Visible = false
+        statusLabel.Visible = true
+        minBtn.Text = "+"
+    else
+        win.Size = EXPANDED
+        content.Visible = true
+        logoFrame.Visible = true
+        titleLabel.Visible = true
+        headerSub.Visible = true
+        statusLabel.Visible = false
+        minBtn.Text = "−"
+    end
+end
+
+minBtn.MouseButton1Click:Connect(function() setMinimized(not S.Minimized) end)
 
 do
     local drag, ds, sp = false, nil, nil
@@ -504,7 +536,8 @@ local function toggle(parent, label, init, cb, order)
     return st
 end
 
-local function slider(parent, label, minv, maxv, def, cb, order)
+local function slider(parent, label, minv, maxv, def, cb, order, decimals)
+    decimals = decimals or 0
     local card = mk("Frame", { Size = UDim2.new(1, 0, 0, 54), BackgroundColor3 = C.card,
         BorderSizePixel = 0, LayoutOrder = order or 0, ZIndex = 3 }, parent)
     round(card, 8); stroke(card, C.border, 1)
@@ -528,19 +561,24 @@ local function slider(parent, label, minv, maxv, def, cb, order)
     local db = mk("TextButton", { Size = UDim2.new(1, 20, 1, 24), Position = UDim2.new(0, -10, 0, -9),
         BackgroundTransparency = 1, Text = "", Active = true, ZIndex = 7 }, track)
     local st = { Value = def }
+    local function fmt(v)
+        if decimals == 0 then return tostring(math.floor(v)) end
+        return string.format("%." .. decimals .. "f", v)
+    end
     local function setX(x)
         local pct = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
         local val = minv + (maxv - minv) * pct
-        st.Value = math.floor(val)
+        st.Value = val
         fill.Size = UDim2.new(pct, 0, 1, 0)
         knob.Position = UDim2.new(pct, -7, 0.5, -7)
-        vlbl.Text = tostring(st.Value)
-        pcall(cb, st.Value)
+        vlbl.Text = fmt(val)
+        pcall(cb, val)
     end
     do
         local pct = (def - minv) / (maxv - minv)
         fill.Size = UDim2.new(pct, 0, 1, 0)
         knob.Position = UDim2.new(pct, -7, 0.5, -7)
+        vlbl.Text = fmt(def)
     end
     local dg = false
     db.InputBegan:Connect(function(i)
@@ -573,7 +611,6 @@ local function button(parent, label, color, cb, order, height)
     return b
 end
 
--- Notifications
 local nHost = mk("Frame", { Size = UDim2.new(0, 260, 0, 100), Position = UDim2.new(1, -280, 0, 60),
     BackgroundTransparency = 1, ZIndex = 20 }, gui)
 mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6) }, nHost)
@@ -636,83 +673,72 @@ button(content, "↩ Вернуться на спавн", C.cyan, function()
     notify("На спавне (instant)", C.cyan)
 end, 10)
 
-toggle(content, "Возврат на спавн между яйцами (старый режим)", false, function(on)
-    S.SpawnReturnEach = on
-end, 11)
-toggle(content, "Возврат на спавн в конце пачки", true, function(on)
-    S.SpawnReturnEnd = on
-end, 12)
+toggle(content, "Возврат на спавн между яйцами", false, function(on) S.SpawnReturnEach = on end, 11)
+toggle(content, "Возврат на спавн в конце пачки", true, function(on) S.SpawnReturnEnd = on end, 12)
+toggle(content, "Авто-повтор (пересканировать после пачки)", false, function(on) S.AutoRepeat = on end, 13)
 
-section("Режим TP (для подхода к яйцу)", "🚀", 13)
+slider(content, "Пауза после возврата (с)", 0, 10, 1.0, function(v) S.PostReturnDelay = v end, 14, 1)
+slider(content, "Пауза между яйцами (с)", 0, 3, 0.15, function(v) S.BetweenEggsDelay = v end, 15, 2)
+
+section("Режим TP (для подхода к яйцу)", "🚀", 16)
 local tpmodeStatus = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = C.card2,
     BorderSizePixel = 0, Text = "Режим: MoveTo", TextColor3 = C.green,
     Font = Enum.Font.GothamSemibold, TextSize = 11,
-    TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 14, ZIndex = 3 }, content)
+    TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 17, ZIndex = 3 }, content)
 round(tpmodeStatus, 6); stroke(tpmodeStatus, C.border, 1); pad(tpmodeStatus, 6)
 
 button(content, "🚶 MoveTo (безопасный)", C.green, function()
     S.TPMode = "moveto"; tpmodeStatus.Text = "Режим: MoveTo"; tpmodeStatus.TextColor3 = C.green
-end, 15)
+end, 18)
 button(content, "💨 Tween (плавный)", C.cyan, function()
     S.TPMode = "tween"; tpmodeStatus.Text = "Режим: Tween"; tpmodeStatus.TextColor3 = C.cyan
-end, 16)
+end, 19)
 button(content, "⚡ Instant (быстрый)", C.gold, function()
     S.TPMode = "instant"; tpmodeStatus.Text = "Режим: Instant"; tpmodeStatus.TextColor3 = C.gold
-end, 17)
+end, 20)
 
-slider(content, "WalkSpeed boost (MoveTo)", 100, 3000, 500, function(v)
-    S.WalkBoost = v
-end, 18)
-slider(content, "Tween speed", 100, 3000, 500, function(v)
-    S.TweenSpeed = v
-end, 19)
+slider(content, "WalkSpeed boost (MoveTo)", 100, 3000, 500, function(v) S.WalkBoost = v end, 21)
+slider(content, "Tween speed", 100, 3000, 500, function(v) S.TweenSpeed = v end, 22)
 
-section("Сканер яиц", "🔍", 20)
-
+section("Сканер (только egg1, egg2, egg3 ...)", "🔍", 23)
 scanLabel = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 22), BackgroundColor3 = C.card2,
     BorderSizePixel = 0, Text = "Яиц: 0", TextColor3 = C.dim,
     Font = Enum.Font.Code, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left,
-    LayoutOrder = 21, ZIndex = 3 }, content)
+    LayoutOrder = 24, ZIndex = 3 }, content)
 round(scanLabel, 6); stroke(scanLabel, C.border, 1); pad(scanLabel, 6)
 
 locLabel = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 22), BackgroundColor3 = C.card2,
     BorderSizePixel = 0, Text = "Локация: —", TextColor3 = C.dim,
     Font = Enum.Font.Code, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left,
-    LayoutOrder = 22, ZIndex = 3 }, content)
+    LayoutOrder = 25, ZIndex = 3 }, content)
 round(locLabel, 6); stroke(locLabel, C.border, 1); pad(locLabel, 6)
 
-toggle(content, "Только текущая локация", true, function(on) S.LocationOnly = on end, 23)
-
-slider(content, "Радиус скана (м)", 100, 5000, 2000, function(v) S.ScanRange = v end, 24)
-slider(content, "Таймаут подтверждения взятия (с)", 1, 8, 3, function(v) S.GrabTimeout = v end, 25)
+toggle(content, "Только текущая локация", true, function(on) S.LocationOnly = on end, 26)
+slider(content, "Радиус скана (м)", 100, 5000, 2000, function(v) S.ScanRange = v end, 27)
+slider(content, "Таймаут подтверждения (с)", 1, 8, 3, function(v) S.GrabTimeout = v end, 28)
 
 local function renderEggs()
     for _, c in ipairs(eggListScroll:GetChildren()) do
         if not c:IsA("UIListLayout") and not c:IsA("UIPadding") then c:Destroy() end
     end
     EggRows = {}
-
     for i, e in ipairs(S.Eggs) do
         if i > 50 then break end
         local row = mk("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.card2,
             BorderSizePixel = 0, ZIndex = 4 }, eggListScroll)
         round(row, 4); stroke(row, C.border, 1)
-
         mk("TextLabel", { Size = UDim2.new(0, 24, 1, 0), Position = UDim2.new(0, 4, 0, 0),
             BackgroundTransparency = 1, Text = tostring(i), TextColor3 = C.dim,
             Font = Enum.Font.Code, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 5 }, row)
-
         mk("TextLabel", { Size = UDim2.new(0.55, 0, 1, 0), Position = UDim2.new(0, 30, 0, 0),
             BackgroundTransparency = 1, Text = e.name, TextColor3 = C.text,
             Font = Enum.Font.GothamSemibold, TextSize = 11,
             TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 5 }, row)
-
         mk("TextLabel", { Size = UDim2.new(0, 60, 1, 0), Position = UDim2.new(1, -120, 0, 0),
             BackgroundTransparency = 1, Text = ("%.0fm"):format(e.dist),
             TextColor3 = e.dist < 100 and C.green or C.gold,
             Font = Enum.Font.Code, TextSize = 10,
             TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5 }, row)
-
         local goBtn = mk("TextButton", { Size = UDim2.new(0, 54, 0, 20), Position = UDim2.new(1, -56, 0.5, -10),
             BackgroundColor3 = C.accent, BorderSizePixel = 0, Text = "Взять",
             TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 9,
@@ -725,7 +751,7 @@ local function renderEggs()
     end
 end
 
-button(content, "🔍 Сканировать яйца", C.accent, function()
+button(content, "🔍 Сканировать (egg<N>)", C.accent, function()
     scanAll()
     scanLabel.Text = ("Яиц в пачке: %d"):format(#S.Eggs)
     scanLabel.TextColor3 = #S.Eggs > 0 and C.green or C.gold
@@ -734,24 +760,21 @@ button(content, "🔍 Сканировать яйца", C.accent, function()
     locLabel.TextColor3 = S.CurrentLocation and C.text or C.dim
     renderEggs()
     notify(("Найдено: %d @ %s"):format(#S.Eggs, S.CurrentLocation or "?"), C.green)
-end, 26)
+end, 29)
 
 eggListScroll = mk("ScrollingFrame", { Size = UDim2.new(1, 0, 0, 180),
     BackgroundColor3 = C.card, BorderSizePixel = 0,
     CanvasSize = UDim2.new(0,0,0,0), ScrollBarThickness = 3,
-    ScrollBarImageColor3 = C.accent, LayoutOrder = 27, ZIndex = 3 }, content)
+    ScrollBarImageColor3 = C.accent, LayoutOrder = 30, ZIndex = 3 }, content)
 round(eggListScroll, 6); stroke(eggListScroll, C.border, 1); pad(eggListScroll, 4)
 pcall(function() eggListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y end)
 mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }, eggListScroll)
 
-section("Украсть", "🥚", 28)
+section("Украсть", "🥚", 31)
 
 button(content, "🥚 СОБРАТЬ ПАЧКУ В ЛОКАЦИИ", C.green, function()
     if S.AutoThread then notify("Уже идёт", C.gold); return end
-    if not S.SpawnPos then
-        notify("Спавн не запомнен — жми «Запомнить спавн»", C.gold)
-        return
-    end
+    if not S.SpawnPos then notify("Спавн не запомнен", C.gold); return end
     if #S.Eggs == 0 then
         scanAll()
         renderEggs()
@@ -761,30 +784,31 @@ button(content, "🥚 СОБРАТЬ ПАЧКУ В ЛОКАЦИИ", C.green, fun
     end
     notify(("Собираю %d @ %s"):format(#S.Eggs, S.CurrentLocation or "?"), C.green)
     stealAll()
-end, 29, 50)
+end, 32, 50)
 
 button(content, "⏹ СТОП", C.red, function()
     S.Auto = false
     if S.AutoThread then pcall(task.cancel, S.AutoThread); S.AutoThread = nil end
+    setHeaderSub("остановлено")
     notify("Стоп", C.red)
-end, 30)
+end, 33)
 
-section("Лог", "📜", 31)
+section("Лог", "📜", 34)
 logLbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 180), BackgroundColor3 = C.card2,
     BorderSizePixel = 0, Text = "Жду действий...", TextColor3 = C.text,
     Font = Enum.Font.Code, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
     TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true,
-    LayoutOrder = 32, ZIndex = 3 }, content)
+    LayoutOrder = 35, ZIndex = 3 }, content)
 round(logLbl, 6); stroke(logLbl, C.border, 1); pad(logLbl, 6)
 
-notify("Kaisar v7 загружен", C.accent)
-task.delay(0.5, function() notify("Спавн → Скан → Собрать пачку", C.cyan) end)
+notify("Kaisar v9 загружен", C.accent)
+task.delay(0.5, function() notify("Скан ловит только egg1, egg2, egg3 ...", C.cyan) end)
 
 end)
 
 if ok then
-    print("[Kaisar Lite v7] ✓ OK")
+    print("[Kaisar Lite v9] ✓ OK")
 else
-    warn("[Kaisar Lite v7] FATAL: "..tostring(err))
+    warn("[Kaisar Lite v9] FATAL: "..tostring(err))
     if debug and debug.traceback then warn(debug.traceback()) end
 end
