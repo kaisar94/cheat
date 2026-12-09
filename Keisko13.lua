@@ -1,7 +1,7 @@
 -- Luau, Roblox executor, client-side (SOLARA-friendly)
--- Kaisar Lite v15 — stable scan, diagnostics, pcall everywhere
+-- Kaisar Lite v16 — held-tool detect+swap, unified collect tab, bugfixes
 
-print("[Kaisar Lite v15] BOOT")
+print("[Kaisar Lite v16] BOOT")
 local ok, err = pcall(function()
 
 local Players = game:GetService("Players")
@@ -20,15 +20,15 @@ if not PlayerGui then
     local t0 = tick()
     repeat task.wait(0.1); PlayerGui = getPG() until PlayerGui or tick() - t0 > 10
 end
-if not PlayerGui then warn("[Kaisar v15] нет PlayerGui"); return end
+if not PlayerGui then warn("[Kaisar v16] нет PlayerGui"); return end
 for _, o in ipairs(PlayerGui:GetChildren()) do
     if o:IsA("ScreenGui") and o.Name:match("^Kaisar") then pcall(function() o:Destroy() end) end
 end
 
-local CFG = "kaisar_v15.json"
-local CFG_SLOT = "kaisar_v15_slot%d.json"
-local PROG = "kaisar_v15_progress.json"
-local IDX = "kaisar_v15_index.json"
+local CFG = "kaisar_v16.json"
+local CFG_SLOT = "kaisar_v16_slot%d.json"
+local PROG = "kaisar_v16_progress.json"
+local IDX = "kaisar_v16_index.json"
 
 local C = {
     bg=Color3.fromRGB(11,11,17), card=Color3.fromRGB(22,22,32), card2=Color3.fromRGB(31,31,44),
@@ -70,6 +70,12 @@ local function hasTool()
     for _,c in ipairs(ch:GetChildren()) do if c:IsA("Tool") then return true end end
     return false
 end
+local function getHeldTool()
+    local ch = LP.Character
+    if not ch then return nil end
+    local ok2, tool = pcall(function() return ch:FindFirstChildWhichIsA("Tool") end)
+    return ok2 and tool or nil
+end
 local function objPos(o)
     local ok2, p = pcall(function()
         if o:IsA("BasePart") then return o.Position end
@@ -100,16 +106,13 @@ local function sound(id)
 end
 local SFX = { ok=12221967, fail=4612375236, tp=6895079853 }
 
--- ═════════ SOLARA API CHECK ═════════
 local API = {
     fireclickdetector = type(fireclickdetector) == "function",
     firetouchinterest = type(firetouchinterest) == "function",
     writefile = type(writefile) == "function",
     readfile = type(readfile) == "function",
-    isfile = type(isfile) == "function",
     queue_on_teleport = type(queue_on_teleport) == "function",
     identifyexecutor = type(identifyexecutor) == "function",
-    getgenv = type(getgenv) == "function",
     toclipboard = type(toclipboard) == "function",
 }
 local function executorName()
@@ -117,39 +120,34 @@ local function executorName()
     return "unknown"
 end
 
--- ═════════ SAFE ITEM DETECTION ═════════
+-- ═════════ SAFE DETECTION ═════════
 local function isEggName(o)
     if not o or type(o.Name) ~= "string" then return false end
     local ln = string.lower(o.Name)
     return string.match(ln, "^egg%d+$") ~= nil
 end
-
+-- FIX #1: word-bounded action check, no more "target" matching "get"
 local function hasPromptWithAction(o)
     local ok2, res = pcall(function()
         local prompt = o:FindFirstChildWhichIsA("ProximityPrompt", true)
         if not prompt or not prompt.Enabled then return false end
-        local at = string.lower(prompt.ActionText or "")
-        if at:find("take") then return true end
-        if at:find("collect") then return true end
-        if at:find("pick") then return true end
-        if at:find("grab") then return true end
-        if at:find("steal") then return true end
-        if at:find("open") then return true end
-        if at:find("claim") then return true end
-        if at:find("get") then return true end
+        local at = " "..string.lower(prompt.ActionText or "").." "
+        for _, w in ipairs({"take","collect","pick","grab","steal","open","claim","get","use","buy","harvest","mine","fish"}) do
+            if at:find(" "..w.." ", 1, true) then return true end
+        end
         return false
     end)
     return ok2 and res or false
 end
-
+-- FIX #2: Enabled ~= false (some ClickDetectors have no Enabled)
 local function hasClick(o)
     local ok2, res = pcall(function()
         local click = o:FindFirstChildWhichIsA("ClickDetector", true)
-        return click ~= nil and click.Enabled == true
+        if not click then return false end
+        return click.Enabled ~= false
     end)
     return ok2 and res or false
 end
-
 local function detectItem(o)
     local ok2, res = pcall(function()
         if isEggName(o) then return "egg" end
@@ -187,12 +185,15 @@ local S = {
     ResetStuck=true, StuckThreshold=6, NativeNotify=true, FilterOnlyNew=false,
     SessionStart=tick(), SessionTaken=0, ActiveTab="main",
     GlobalIndex = {}, Analyze = nil, AutoGlobalScan = true,
+    -- NEW v16
+    AutoSwapOn = false, AutoSwapTarget = "",
+    HeldWatcher = nil,
     Det = { MinTPInterval=0.35, TPJitter=2.5, HumanizeTween=true,
             PromptCooldown=0.15, enabled=true, lastTP=0, lastPrompt=0, blocked=0, adjusted=0 },
     ScanStats = { lastObjects=0, lastFound=0, lastTime=0, lastError="" },
 }
 
--- ANTI-DETECT
+-- ═════════ ANTI-DETECT ═════════
 local function detCanTP()
     local now = tick()
     if now - S.Det.lastTP < S.Det.MinTPInterval then
@@ -200,8 +201,7 @@ local function detCanTP()
         task.wait(S.Det.MinTPInterval - (now - S.Det.lastTP))
         return detCanTP()
     end
-    S.Det.lastTP = tick()
-    return true
+    S.Det.lastTP = tick(); return true
 end
 local function detJitterPos(pos)
     local j = S.Det.TPJitter
@@ -213,11 +213,10 @@ local function detCanPrompt()
         S.Det.blocked = S.Det.blocked + 1
         task.wait(S.Det.PromptCooldown - (now - S.Det.lastPrompt))
     end
-    S.Det.lastPrompt = tick()
-    return true
+    S.Det.lastPrompt = tick(); return true
 end
 
--- SAVE/LOAD
+-- ═════════ SAVE/LOAD ═════════
 local function sw(p,d) if API.writefile then pcall(function() writefile(p,d) end) end end
 local function sr(p) if not API.readfile then return nil end local o,d; pcall(function() d=readfile(p) end); return d end
 local function cfgSer()
@@ -236,6 +235,7 @@ local function cfgSer()
         AutoScanOn=S.AutoScanOn, AutoScanInterval=S.AutoScanInterval,
         ResetStuck=S.ResetStuck, NativeNotify=S.NativeNotify, FilterOnlyNew=S.FilterOnlyNew,
         CompactUI=S.CompactUI, AutoGlobalScan=S.AutoGlobalScan,
+        AutoSwapOn=S.AutoSwapOn, AutoSwapTarget=S.AutoSwapTarget,
     })
 end
 local function cfgApply(c)
@@ -268,6 +268,7 @@ local function cfgApply(c)
     S.ResetStuck=c.ResetStuck~=false; S.NativeNotify=c.NativeNotify~=false
     S.FilterOnlyNew=c.FilterOnlyNew==true; S.CompactUI=c.CompactUI==true
     S.AutoGlobalScan=c.AutoGlobalScan~=false
+    S.AutoSwapOn=c.AutoSwapOn==true; S.AutoSwapTarget=c.AutoSwapTarget or ""
 end
 local function saveCfg() sw(CFG, cfgSer()) end
 local function loadCfg()
@@ -295,7 +296,7 @@ local function inList(l,v) for _,x in ipairs(l) do if x==v then return true end 
 
 loadCfg(); loadProg()
 
--- SPEED/JUMP/FLY/NOCLIP
+-- ═════════ MOVEMENT ═════════
 local function setSpeed(on, val)
     S.Speed.on = on; if val then S.Speed.val = val end
     if S.Speed.conn then S.Speed.conn:Disconnect(); S.Speed.conn=nil end
@@ -486,14 +487,13 @@ local function startAutoScan()
 end
 local function stopAutoScan() S.AutoScanOn=false; if S.AutoScanThread then pcall(task.cancel, S.AutoScanThread); S.AutoScanThread=nil end end
 
--- ═════════ BATCHED DESCENDANTS ═════════
 local function getDescBatched()
     local ok2, desc = pcall(function() return WS:GetDescendants() end)
     if not ok2 or not desc then return {} end
     return desc
 end
 
--- ═════════ SAFE SCAN ═════════
+-- SCAN
 local function scanAll()
     local t0 = tick()
     S.Items = {}; S.Locations = {}; S.Clusters = {}; S.CurrentLocation = nil
@@ -506,22 +506,19 @@ local function scanAll()
     local raw = {}
     local desc = getDescBatched()
     local total = #desc
-    local processed = 0
     local errCount = 0
 
     for i = 1, total do
         local o = desc[i]
         local ok2 = pcall(function()
             if o == WS then return end
-            if o:IsDescendantOf(LP.Character or WS) and LP.Character and o:IsDescendantOf(LP.Character) then return end
+            -- FIX #3: clean character check
+            if LP.Character and o:IsDescendantOf(LP.Character) then return end
             if not (o:IsA("Model") or o:IsA("Tool") or o:IsA("BasePart")) then return end
-            processed = processed + 1
             local kind = detectItem(o)
             if not kind then return end
-            local pass = true
-            if S.ScanMode=="eggs" and kind~="egg" then pass=false end
-            if S.ScanMode=="items" and kind=="egg" then pass=false end
-            if not pass then return end
+            if S.ScanMode=="eggs" and kind~="egg" then return end
+            if S.ScanMode=="items" and kind=="egg" then return end
             if #S.Blacklist>0 and inList(S.Blacklist, o.Name) then return end
             if #S.Whitelist>0 and not inList(S.Whitelist, o.Name) then return end
             if S.FilterOnlyNew and S.Progress[o.Name] then return end
@@ -536,7 +533,6 @@ local function scanAll()
         if i % 400 == 0 then task.wait() end
     end
 
-    -- группировка
     local groups = {}
     for _,e in ipairs(raw) do
         local key = e.loc and e.loc.Name or "(workspace)"
@@ -554,7 +550,6 @@ local function scanAll()
     end
     table.sort(S.Items, function(a,b) return a.dist<b.dist end)
     S.Clusters = clusterize(S.Items, S.ClusterRadius)
-
     S.ScanStats.lastObjects = total
     S.ScanStats.lastFound = #S.Items
     S.ScanStats.lastTime = tick() - t0
@@ -562,76 +557,9 @@ local function scanAll()
     return S.Items
 end
 
--- ═════════ GLOBAL SCAN ═════════
-local function globalScan()
-    local t0 = tick()
-    local idx = {}
-    local total = 0
-    local kinds = {egg=0, tool=0, prompt=0, click=0}
-    local desc = getDescBatched()
-    for i = 1, #desc do
-        local o = desc[i]
-        pcall(function()
-            if o == WS then return end
-            if LP.Character and o:IsDescendantOf(LP.Character) then return end
-            if not (o:IsA("Model") or o:IsA("Tool") or o:IsA("BasePart")) then return end
-            total = total + 1
-            local key = o.Name
-            if not idx[key] then
-                idx[key] = {count=0, kinds={}, hasPrompt=false, hasClick=false,
-                    sample=o, pos=objPos(o), class=o.ClassName}
-            end
-            idx[key].count = idx[key].count + 1
-            local k = detectItem(o)
-            if k then
-                kinds[k] = kinds[k] + 1
-                if not idx[key].kinds[k] then
-                    idx[key].kinds[k] = true
-                    idx[key].primaryKind = k
-                end
-            end
-            if not idx[key].hasPrompt and hasPromptWithAction(o) then idx[key].hasPrompt = true end
-            if not idx[key].hasClick and hasClick(o) then idx[key].hasClick = true end
-        end)
-        if i % 300 == 0 then task.wait() end
-    end
-    S.GlobalIndex = idx
-    local save = {}
-    for name, info in pairs(idx) do
-        save[name] = {count=info.count, class=info.class, kinds=info.kinds, hasPrompt=info.hasPrompt, hasClick=info.hasClick}
-    end
-    pcall(function() sw(IDX, HttpSvc:JSONEncode(save)) end)
-
-    -- анализ
-    local a = { totalNames=0, totalObjs=0, byKind={egg=0,tool=0,prompt=0,click=0,other=0}, patterns={}, top={} }
-    for name, info in pairs(idx) do
-        a.totalNames = a.totalNames + 1
-        a.totalObjs = a.totalObjs + info.count
-        if info.primaryKind then
-            a.byKind[info.primaryKind] = a.byKind[info.primaryKind] + info.count
-        else
-            a.byKind.other = a.byKind.other + info.count
-        end
-        local base = string.match(name, "^([%a_]+)%d*$")
-        if base and #base > 1 then
-            base = string.lower(base)
-            if not a.patterns[base] then a.patterns[base] = {count=0, names={}} end
-            a.patterns[base].count = a.patterns[base].count + info.count
-            if #a.patterns[base].names < 5 then table.insert(a.patterns[base].names, name) end
-        end
-    end
-    local byCount = {}
-    for name, info in pairs(idx) do table.insert(byCount, {name=name, count=info.count, kind=info.primaryKind}) end
-    table.sort(byCount, function(x,y) return x.count > y.count end)
-    for i = 1, math.min(30, #byCount) do table.insert(a.top, byCount[i]) end
-    S.Analyze = a
-    S.ScanStats.lastObjects = #desc
-    S.ScanStats.lastTime = tick() - t0
-    return a, total, kinds, #desc
-end
-
--- ═════════ CLUSTERING ═════════
-function clusterize(items, radius)
+-- FIX #4: clusterize as local function
+local clusterize
+clusterize = function(items, radius)
     local clusters = {}
     local assigned = {}
     for i, e in ipairs(items) do
@@ -679,7 +607,69 @@ local function buildRoute(eggs)
     return route
 end
 
--- ═════════ VISUALS ═════════
+local function globalScan()
+    local t0 = tick()
+    local idx = {}
+    local total = 0
+    local kinds = {egg=0, tool=0, prompt=0, click=0}
+    local desc = getDescBatched()
+    for i = 1, #desc do
+        local o = desc[i]
+        pcall(function()
+            if o == WS then return end
+            if LP.Character and o:IsDescendantOf(LP.Character) then return end
+            if not (o:IsA("Model") or o:IsA("Tool") or o:IsA("BasePart")) then return end
+            total = total + 1
+            local key = o.Name
+            if not idx[key] then
+                idx[key] = {count=0, kinds={}, hasPrompt=false, hasClick=false,
+                    sample=o, pos=objPos(o), class=o.ClassName}
+            end
+            idx[key].count = idx[key].count + 1
+            local k = detectItem(o)
+            if k then
+                kinds[k] = kinds[k] + 1
+                if not idx[key].kinds[k] then
+                    idx[key].kinds[k] = true
+                    idx[key].primaryKind = k
+                end
+            end
+            if not idx[key].hasPrompt and hasPromptWithAction(o) then idx[key].hasPrompt = true end
+            if not idx[key].hasClick and hasClick(o) then idx[key].hasClick = true end
+        end)
+        if i % 300 == 0 then task.wait() end
+    end
+    S.GlobalIndex = idx
+    local save = {}
+    for name, info in pairs(idx) do
+        save[name] = {count=info.count, class=info.class, kinds=info.kinds, hasPrompt=info.hasPrompt, hasClick=info.hasClick}
+    end
+    pcall(function() sw(IDX, HttpSvc:JSONEncode(save)) end)
+    local a = { totalNames=0, totalObjs=0, byKind={egg=0,tool=0,prompt=0,click=0,other=0}, patterns={}, top={} }
+    for name, info in pairs(idx) do
+        a.totalNames = a.totalNames + 1
+        a.totalObjs = a.totalObjs + info.count
+        if info.primaryKind then a.byKind[info.primaryKind] = a.byKind[info.primaryKind] + info.count
+        else a.byKind.other = a.byKind.other + info.count end
+        local base = string.match(name, "^([%a_]+)%d*$")
+        if base and #base > 1 then
+            base = string.lower(base)
+            if not a.patterns[base] then a.patterns[base] = {count=0, names={}} end
+            a.patterns[base].count = a.patterns[base].count + info.count
+            if #a.patterns[base].names < 5 then table.insert(a.patterns[base].names, name) end
+        end
+    end
+    local byCount = {}
+    for name, info in pairs(idx) do table.insert(byCount, {name=name, count=info.count, kind=info.primaryKind}) end
+    table.sort(byCount, function(x,y) return x.count > y.count end)
+    for i = 1, math.min(30, #byCount) do table.insert(a.top, byCount[i]) end
+    S.Analyze = a
+    S.ScanStats.lastObjects = #desc
+    S.ScanStats.lastTime = tick() - t0
+    return a, total, kinds, #desc
+end
+
+-- VISUALS
 local function clearVis()
     for _,h in ipairs(S.HighlightObjs) do pcall(function() h:Destroy() end) end
     for _,b in ipairs(S.ESPObjs) do pcall(function() b:Destroy() end) end
@@ -723,7 +713,7 @@ local function applyVis()
     end
 end
 
--- ═════════ GRAB ═════════
+-- GRAB
 local function grabItem(o)
     if not o or not o.Parent then return false end
     detCanPrompt()
@@ -740,18 +730,14 @@ local function grabItem(o)
     end)
     pcall(function()
         for _,d in ipairs(o:GetDescendants()) do
-            if d:IsA("ClickDetector") and d.Enabled and API.fireclickdetector then
-                fireclickdetector(d)
-            end
+            if d:IsA("ClickDetector") and d.Enabled ~= false and API.fireclickdetector then fireclickdetector(d) end
         end
     end)
     local r = getRoot()
     if r and API.firetouchinterest then
         local part = o:IsA("BasePart") and o or (o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart"))
         if part then
-            pcall(function()
-                firetouchinterest(r, part, 0); task.wait(0.02); firetouchinterest(r, part, 1)
-            end)
+            pcall(function() firetouchinterest(r, part, 0); task.wait(0.02); firetouchinterest(r, part, 1) end)
         end
     end
     local t0 = tick()
@@ -775,7 +761,7 @@ local function grabItem(o)
     return hasTool() or countTools()>before or not o.Parent
 end
 
--- ═════════ STEAL ═════════
+-- STEAL
 local function stealOne(egg, noReturn)
     if not egg or not egg.obj or not egg.obj.Parent then return false end
     if not waitChar(3) then log("нет персонажа", C.gold, "fail"); return false end
@@ -858,7 +844,7 @@ local function stealAll()
 end
 scanRef = function() scanAll(); applyVis() end
 
--- ═════════ REPLACE ═════════
+-- REPLACE (skip character)
 local function replaceItems(fromName, toName)
     if not fromName or fromName=="" then return 0, 0 end
     local changed, matched = 0, 0
@@ -866,6 +852,7 @@ local function replaceItems(fromName, toName)
     for i = 1, #desc do
         local o = desc[i]
         pcall(function()
+            if LP.Character and o:IsDescendantOf(LP.Character) then return end
             if o.Name == fromName then
                 matched = matched + 1
                 if toName and toName ~= "" then o.Name = toName end
@@ -876,6 +863,67 @@ local function replaceItems(fromName, toName)
     end
     return matched, changed
 end
+
+-- ═════════ HELD TOOL SWAP (v16 NEW) ═════════
+local function applyToolProps(held, source)
+    if not held or not source then return false end
+    local h1 = held:FindFirstChild("Handle") or held:FindFirstChildWhichIsA("BasePart")
+    local h2 = source:IsA("BasePart") and source or (source:FindFirstChild("Handle") or source:FindFirstChildWhichIsA("BasePart"))
+    if not h1 or not h2 then return false end
+    pcall(function() h1.Color = h2.Color end)
+    pcall(function() h1.Material = h2.Material end)
+    pcall(function() h1.Transparency = h2.Transparency end)
+    pcall(function() h1.Size = h2.Size end)
+    pcall(function() h1.MaterialVariant = h2.MaterialVariant end)
+    pcall(function() h1.MeshId = h2.MeshId end)
+    pcall(function() h1.TextureID = h2.TextureID end)
+    pcall(function() h1.MeshId = h2.MeshId end)
+    return true
+end
+
+local function swapHeldTo(targetName, alsoRename)
+    if not targetName or targetName=="" then return false, "пустое имя" end
+    local held = getHeldTool()
+    if not held then return false, "нет инструмента в руке" end
+    local info = S.GlobalIndex[targetName]
+    if not info or not info.sample or not info.sample.Parent then return false, "цель не в индексе" end
+    local ok2 = applyToolProps(held, info.sample)
+    if alsoRename then pcall(function() held.Name = targetName end) end
+    return ok2, ok2 and ("→ "..targetName) or "не применилось"
+end
+
+local function swapAllBackpack(targetName, alsoRename)
+    if not targetName or targetName=="" then return 0, "пустое имя" end
+    local info = S.GlobalIndex[targetName]
+    if not info or not info.sample or not info.sample.Parent then return 0, "цель не в индексе" end
+    local bp = getBP()
+    if not bp then return 0, "нет Backpack" end
+    local n = 0
+    for _, t in ipairs(bp:GetChildren()) do
+        if t:IsA("Tool") then
+            if applyToolProps(t, info.sample) then n = n + 1 end
+            if alsoRename then pcall(function() t.Name = targetName end) end
+        end
+    end
+    return n
+end
+
+local function startHeldWatcher()
+    if S.HeldWatcher then pcall(function() S.HeldWatcher:Disconnect() end); S.HeldWatcher = nil end
+    local ch = LP.Character
+    if not ch then return end
+    S.HeldWatcher = ch.ChildAdded:Connect(function(c)
+        if not S.AutoSwapOn or S.AutoSwapTarget == "" then return end
+        if not c:IsA("Tool") then return end
+        task.wait(0.15)
+        pcall(function() swapHeldTo(S.AutoSwapTarget, true) end)
+        pcall(function() log(("AUTO-SWAP → %s"):format(S.AutoSwapTarget), C.cyan, "info") end)
+    end)
+end
+LP.CharacterAdded:Connect(function()
+    task.wait(0.6); startHeldWatcher()
+end)
+task.delay(0.5, startHeldWatcher)
 
 -- ═════════ UI ═════════
 local gui = Instance.new("ScreenGui")
@@ -902,11 +950,11 @@ mk("TextLabel", { Size = UDim2.new(1,0,1,0), BackgroundTransparency = 1, Text = 
     TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBlack, TextSize = 16, ZIndex = 4 }, logoF)
 
 local titleL = mk("TextLabel", { Size = UDim2.new(0, 300, 0, 18), Position = UDim2.new(0, 46, 0, 6),
-    BackgroundTransparency = 1, Text = "Kaisar v15",
+    BackgroundTransparency = 1, Text = "Kaisar v16",
     TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 14,
     TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, header)
 headerSub = mk("TextLabel", { Size = UDim2.new(0, 300, 0, 12), Position = UDim2.new(0, 46, 0, 24),
-    BackgroundTransparency = 1, Text = "SOLARA · stable scan",
+    BackgroundTransparency = 1, Text = "held swap · unified collect",
     TextColor3 = C.dim, Font = Enum.Font.Gotham, TextSize = 9,
     TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, header)
 
@@ -944,7 +992,7 @@ round(progBg, 2)
 progressBar = mk("Frame", { Size = UDim2.new(0,0,1,0), BackgroundColor3 = C.green, BorderSizePixel = 0, ZIndex = 4 }, progBg)
 round(progressBar, 2); gradient(progressBar, C.green, C.cyan)
 
--- 7 TABS
+-- 7 tabs: main, phys, collect, analysis, diag, settings, log
 local TAB_COUNT = 7
 local tabBar = mk("Frame", { Size = UDim2.new(1, -12, 0, 28), Position = UDim2.new(0, 6, 0, 50),
     BackgroundColor3 = C.card, BorderSizePixel = 0, ZIndex = 2 }, win)
@@ -987,8 +1035,8 @@ end
 
 local tabMain = addTab("main", "Мейн", "🏠")
 local tabPhys = addTab("phys", "Физ", "🏋")
-local tabScan = addTab("scan", "Скан", "🔍")
-local tabAnalysis = addTab("an", "Анализ", "🧬")
+local tabCollect = addTab("collect", "Сбор", "🥚")
+local tabAnalysis = addTab("an", "Замена", "🧬")
 local tabDiag = addTab("diag", "Диаг", "🔧")
 local tabSettings = addTab("settings", "Настр", "⚙")
 local tabLog = addTab("log", "Лог", "📜")
@@ -1205,6 +1253,7 @@ function updProgBar()
 end
 
 local refs = {}
+local renderList, renderAnalysis, renderIndexList
 
 -- ═════════ MAIN TAB ═════════
 local ord = 1
@@ -1235,13 +1284,17 @@ end, ord); ord = ord + 1
 button(tabMain, "🎯 Авто", C.accent, function()
     if autoSpawn() then updSpawnL(); notify("Ок", C.green) end
 end, ord); ord = ord + 1
+button(tabMain, "↩ На спавн", C.cyan, function()
+    if returnSpawnInst() then notify("На спавне", C.cyan) else notify("Спавн не задан", C.gold) end
+end, ord); ord = ord + 1
 
-section(tabMain, "Старт", "🥚", ord); ord = ord + 1
-button(tabMain, "🥚 СОБРАТЬ ВСЁ (кластеры)", C.green, function()
+section(tabMain, "Быстрый старт", "🥚", ord); ord = ord + 1
+label(tabMain, "Полный контроль — в табе «Сбор»", C.dim, ord, 22); ord = ord + 1
+button(tabMain, "🥚 СОБРАТЬ ВСЁ", C.green, function()
     if S.AutoThread then notify("Уже идёт", C.gold); return end
     if not S.SpawnPos then notify("Спавн не запомнен", C.gold); return end
     if #S.Items==0 then scanAll(); applyVis() end
-    if #S.Items==0 then notify("Ничего. Жми Скан", C.gold); return end
+    if #S.Items==0 then notify("Ничего. Жми Сбор → Скан", C.gold); return end
     notify(("Собираю %d в %d кл."):format(#S.Items, #S.Clusters), C.green)
     stealAll()
 end, ord, 44); ord = ord + 1
@@ -1251,7 +1304,7 @@ button(tabMain, "⏹ СТОП", C.red, function()
     setSub("остановлено"); notify("Стоп", C.red)
 end, ord); ord = ord + 1
 
--- ═════════ PHYS ═════════
+-- ═════════ PHYS TAB ═════════
 ord = 1
 section(tabPhys, "Тело", "🏋", ord); ord = ord + 1
 refs.hipSlider = slider(tabPhys, "HipHeight", 0, 50, S.Phys.HipHeight, function(v)
@@ -1290,11 +1343,11 @@ refs.gravitySlider = slider(tabPhys, "Gravity", 0, 500, S.Phys.Gravity, function
 end, ord, 1); ord = ord + 1
 button(tabPhys, "↺ Переприменить", C.accent, function() applyPhys(); notify("Ок", C.green) end, ord); ord = ord + 1
 
--- ═════════ SCAN TAB ═════════
+-- ═════════ COLLECT TAB (unified) ═════════
 ord = 1
-section(tabScan, "Режим", "🔍", ord); ord = ord + 1
+section(tabCollect, "Режим скана", "🔍", ord); ord = ord + 1
 local modeRow = mk("Frame", { Size = UDim2.new(1,0,0,26), BackgroundColor3 = C.card,
-    BorderSizePixel = 0, LayoutOrder = ord, ZIndex = 3 }, tabScan)
+    BorderSizePixel = 0, LayoutOrder = ord, ZIndex = 3 }, tabCollect)
 round(modeRow, 6); stroke(modeRow, C.border, 1)
 mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, FillDirection = Enum.FillDirection.Horizontal,
     Padding = UDim.new(0, 3), VerticalAlignment = Enum.VerticalAlignment.Center }, modeRow)
@@ -1319,19 +1372,22 @@ for _, mode in ipairs({"eggs", "items", "all"}) do
     modeBtns[mode] = btn
 end
 
-scanLabel = label(tabScan, "Предметов: 0", C.dim, ord); ord = ord + 1
-locLabel = label(tabScan, "Локация: —", C.dim, ord); ord = ord + 1
-clusterLabel = label(tabScan, "Кластеров: 0", C.dim, ord); ord = ord + 1
-statLabel = label(tabScan, "Стат: —", C.dim, ord); ord = ord + 1
+scanLabel = label(tabCollect, "Предметов: 0", C.dim, ord); ord = ord + 1
+locLabel = label(tabCollect, "Локация: —", C.dim, ord); ord = ord + 1
+clusterLabel = label(tabCollect, "Кластеров: 0", C.dim, ord); ord = ord + 1
+statLabel = label(tabCollect, "Стат: —", C.dim, ord); ord = ord + 1
 refs.searchQuery = ""
-refs.searchBox = textbox(tabScan, "Поиск по имени", "", function(t) refs.searchQuery = t or "" end, ord); ord = ord + 1
-refs.clusterSlider = slider(tabScan, "Радиус кластера", 5, 200, S.ClusterRadius, function(v) S.ClusterRadius = v; saveCfg() end, ord); ord = ord + 1
-refs.locToggle = toggle(tabScan, "Только текущая локация", S.LocationOnly, function(on) S.LocationOnly=on; saveCfg() end, ord); ord = ord + 1
-refs.filterNewToggle = toggle(tabScan, "Только не взятые", S.FilterOnlyNew, function(on) S.FilterOnlyNew=on; saveCfg() end, ord); ord = ord + 1
-refs.hlToggle = toggle(tabScan, "Highlight", S.HighlightOn, function(on) S.HighlightOn=on; saveCfg(); applyVis() end, ord); ord = ord + 1
-refs.espToggle = toggle(tabScan, "ESP", S.ESPOn, function(on) S.ESPOn=on; saveCfg(); applyVis() end, ord); ord = ord + 1
+refs.searchBox = textbox(tabCollect, "Поиск по имени", "", function(t) refs.searchQuery = t or ""; renderList() end, ord); ord = ord + 1
+refs.clusterSlider = slider(tabCollect, "Радиус кластера", 5, 200, S.ClusterRadius, function(v) S.ClusterRadius = v; saveCfg() end, ord); ord = ord + 1
+refs.scanRangeSlider = slider(tabCollect, "Радиус скана", 100, 5000, S.ScanRange, function(v) S.ScanRange=v; saveCfg() end, ord); ord = ord + 1
+refs.grabSlider = slider(tabCollect, "Таймаут захвата (с)", 1, 8, S.GrabTimeout, function(v) S.GrabTimeout=v; saveCfg() end, ord); ord = ord + 1
 
-function renderList()
+refs.locToggle = toggle(tabCollect, "Только текущая локация", S.LocationOnly, function(on) S.LocationOnly=on; saveCfg() end, ord); ord = ord + 1
+refs.filterNewToggle = toggle(tabCollect, "Только не взятые", S.FilterOnlyNew, function(on) S.FilterOnlyNew=on; saveCfg() end, ord); ord = ord + 1
+refs.hlToggle = toggle(tabCollect, "Highlight", S.HighlightOn, function(on) S.HighlightOn=on; saveCfg(); applyVis() end, ord); ord = ord + 1
+refs.espToggle = toggle(tabCollect, "ESP", S.ESPOn, function(on) S.ESPOn=on; saveCfg(); applyVis() end, ord); ord = ord + 1
+
+renderList = function()
     for _,c in ipairs(listScroll:GetChildren()) do
         if not c:IsA("UIListLayout") and not c:IsA("UIPadding") then c:Destroy() end
     end
@@ -1370,11 +1426,11 @@ function renderList()
     end
 end
 
-button(tabScan, "🔍 Сканировать", C.accent, function()
+button(tabCollect, "🔍 Сканировать", C.accent, function()
     local ok2, e = pcall(scanAll)
     if not ok2 then
         log("SCAN ERROR: "..tostring(e), C.red, "fail")
-        notify("Ошибка скана: "..tostring(e):sub(1,50), C.red)
+        notify("Ошибка: "..tostring(e):sub(1,50), C.red)
         return
     end
     applyVis()
@@ -1389,40 +1445,71 @@ button(tabScan, "🔍 Сканировать", C.accent, function()
     statLabel.TextColor3 = S.ScanStats.lastError ~= "" and C.red or C.dim
     renderList(); updProgBar()
     notify(("Найдено: %d · Кластеров: %d"):format(#S.Items, #S.Clusters), C.green)
-    log(("SCAN: %d/%d объектов за %.2fs"):format(#S.Items, S.ScanStats.lastObjects, S.ScanStats.lastTime), C.cyan, "info")
+    log(("SCAN: %d/%d за %.2fs"):format(#S.Items, S.ScanStats.lastObjects, S.ScanStats.lastTime), C.cyan, "info")
 end, ord); ord = ord + 1
 
 listScroll = mk("ScrollingFrame", { Size = UDim2.new(1,0,0,180), BackgroundColor3 = C.card,
     BorderSizePixel = 0, CanvasSize = UDim2.new(0,0,0,0), ScrollBarThickness = 3,
-    ScrollBarImageColor3 = C.accent, LayoutOrder = ord, ZIndex = 3 }, tabScan)
+    ScrollBarImageColor3 = C.accent, LayoutOrder = ord, ZIndex = 3 }, tabCollect)
 round(listScroll, 6); stroke(listScroll, C.border, 1); pad(listScroll, 3)
 pcall(function() listScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y end)
 mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }, listScroll)
 ord = ord + 1
 
--- ═════════ ANALYSIS TAB ═════════
+section(tabCollect, "Возвраты", "↩", ord); ord = ord + 1
+refs.returnEachToggle = toggle(tabCollect, "Возврат между предметами", S.ReturnEach, function(on) S.ReturnEach=on; saveCfg() end, ord); ord = ord + 1
+refs.returnBetweenToggle = toggle(tabCollect, "Возврат между кластерами", S.ReturnBetweenClusters, function(on) S.ReturnBetweenClusters=on; saveCfg() end, ord); ord = ord + 1
+refs.returnEndToggle = toggle(tabCollect, "Возврат в конце", S.ReturnEnd, function(on) S.ReturnEnd=on; saveCfg() end, ord); ord = ord + 1
+refs.repeatToggle = toggle(tabCollect, "Авто-повтор", S.AutoRepeat, function(on) S.AutoRepeat=on; saveCfg() end, ord); ord = ord + 1
+refs.tspToggle = toggle(tabCollect, "TSP внутри кластера", S.TSP, function(on) S.TSP=on; saveCfg() end, ord); ord = ord + 1
+refs.postReturnSlider = slider(tabCollect, "Пауза после возврата (с)", 0, 10, S.PostReturnDelay, function(v) S.PostReturnDelay=v; saveCfg() end, ord, 1); ord = ord + 1
+refs.betweenSlider = slider(tabCollect, "Пауза между предметами (с)", 0, 3, S.BetweenItemsDelay, function(v) S.BetweenItemsDelay=v; saveCfg() end, ord, 2); ord = ord + 1
+
+section(tabCollect, "Авто-скан", "🔄", ord); ord = ord + 1
+refs.autoscanToggle = toggle(tabCollect, "Авто-скан включён", S.AutoScanOn, function(on)
+    S.AutoScanOn=on; if on then startAutoScan() else stopAutoScan() end; saveCfg()
+end, ord); ord = ord + 1
+refs.autoscanSlider = slider(tabCollect, "Интервал (с)", 5, 300, S.AutoScanInterval, function(v) S.AutoScanInterval=v; saveCfg() end, ord); ord = ord + 1
+if S.AutoScanOn then task.delay(0.3, startAutoScan) end
+
+section(tabCollect, "Старт", "🚀", ord); ord = ord + 1
+button(tabCollect, "🥚 СОБРАТЬ ВСЁ (по кластерам)", C.green, function()
+    if S.AutoThread then notify("Уже идёт", C.gold); return end
+    if not S.SpawnPos then notify("Спавн не запомнен", C.gold); return end
+    if #S.Items==0 then scanAll(); applyVis() end
+    if #S.Items==0 then notify("Нет предметов. Сканируй", C.gold); return end
+    notify(("Собираю %d в %d кл."):format(#S.Items, #S.Clusters), C.green)
+    stealAll()
+end, ord, 44); ord = ord + 1
+button(tabCollect, "⏹ СТОП", C.red, function()
+    S.Auto=false
+    if S.AutoThread then pcall(task.cancel, S.AutoThread); S.AutoThread=nil end
+    setSub("остановлено"); notify("Стоп", C.red)
+end, ord); ord = ord + 1
+
+-- ═════════ ANALYSIS + SWAP TAB ═════════
 ord = 1
 section(tabAnalysis, "Глобальный скан", "🧬", ord); ord = ord + 1
 local globalStatL = label(tabAnalysis, "Не выполнен", C.dim, ord, 56); ord = ord + 1
 button(tabAnalysis, "🌐 Сканировать ВСЁ", C.cyan, function()
-    local ok2, a, total, kinds, descN = pcall(globalScan)
+    local ok2, a, total, kinds = pcall(globalScan)
     if not ok2 then
         globalStatL.Text = "Ошибка: "..tostring(a):sub(1,100)
         globalStatL.TextColor3 = C.red
         log("GLOBAL ERROR: "..tostring(a), C.red, "fail")
         return
     end
-    globalStatL.Text = ("Имён: %d · Объектов: %d\n[egg: %d · tool: %d · prompt: %d · click: %d]"):format(
+    globalStatL.Text = ("Имён: %d · Объектов: %d\n[egg:%d · tool:%d · prompt:%d · click:%d]"):format(
         a.totalNames, total, kinds.egg, kinds.tool, kinds.prompt, kinds.click)
     globalStatL.TextColor3 = C.cyan
     notify(("Скан: %d имён / %d"):format(a.totalNames, total), C.cyan)
-    log(("GLOBAL: %d имён, %d объектов"):format(a.totalNames, total), C.cyan, "info")
-    renderAnalysis()
+    log(("GLOBAL: %d имён / %d объектов"):format(a.totalNames, total), C.cyan, "info")
+    renderAnalysis(); renderIndexList()
 end, ord); ord = ord + 1
 
 section(tabAnalysis, "Статистика", "📊", ord); ord = ord + 1
 local statL = label(tabAnalysis, "…", C.text, ord, 90); ord = ord + 1
-local topL = mk("TextLabel", { Size = UDim2.new(1,0,0,140), BackgroundColor3 = C.card2,
+local topL = mk("TextLabel", { Size = UDim2.new(1,0,0,120), BackgroundColor3 = C.card2,
     BorderSizePixel = 0, Text = "…", TextColor3 = C.text,
     Font = Enum.Font.Code, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
     TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true,
@@ -1430,15 +1517,14 @@ local topL = mk("TextLabel", { Size = UDim2.new(1,0,0,140), BackgroundColor3 = C
 round(topL, 6); stroke(topL, C.border, 1); pad(topL, 6)
 ord = ord + 1
 
-function renderAnalysis()
+renderAnalysis = function()
     local a = S.Analyze
     if not a then statL.Text = "Запусти скан"; topL.Text = ""; return end
     statL.Text = ("Имён: %d · Объектов: %d\n"):format(a.totalNames, a.totalObjs)..
-        ("egg: %d · tool: %d · prompt: %d\n"):format(a.byKind.egg, a.byKind.tool, a.byKind.prompt)..
-        ("click: %d · other: %d"):format(a.byKind.click, a.byKind.other)
-    local lines = {}
-    table.insert(lines, "— ТОП —")
-    for i = 1, math.min(20, #a.top) do
+        ("egg:%d · tool:%d · prompt:%d\n"):format(a.byKind.egg, a.byKind.tool, a.byKind.prompt)..
+        ("click:%d · other:%d"):format(a.byKind.click, a.byKind.other)
+    local lines = {"— ТОП —"}
+    for i = 1, math.min(15, #a.top) do
         local t = a.top[i]
         table.insert(lines, ("%2d. %-22s x%d %s"):format(i, t.name, t.count, t.kind or ""))
     end
@@ -1446,18 +1532,129 @@ function renderAnalysis()
     local plist = {}
     for k,v in pairs(a.patterns) do table.insert(plist, {k=k, c=v.count, names=v.names}) end
     table.sort(plist, function(x,y) return x.c>y.c end)
-    for i = 1, math.min(10, #plist) do
+    for i = 1, math.min(8, #plist) do
         local p = plist[i]
         table.insert(lines, ("%s* x%d → %s"):format(p.k, p.c, table.concat(p.names, ",")))
     end
     topL.Text = table.concat(lines, "\n")
 end
 
-section(tabAnalysis, "Подмена", "🔁", ord); ord = ord + 1
-label(tabAnalysis, "Клиентская подмена. Сервер видит старое.", C.gold, ord, 22); ord = ord + 1
+-- ═════════ HELD TOOL SWAP ═════════
+section(tabAnalysis, "В руке / свап", "🤚", ord); ord = ord + 1
+local heldLbl = label(tabAnalysis, "В руке: —", C.dim, ord, 22); ord = ord + 1
+local function updHeld()
+    local t = getHeldTool()
+    if t then
+        heldLbl.Text = ("В руке: %s  [%s]"):format(t.Name, t.ClassName)
+        heldLbl.TextColor3 = C.green
+    else
+        heldLbl.Text = "В руке: —"
+        heldLbl.TextColor3 = C.dim
+    end
+end
+updHeld()
+-- FIX #5: safe stat loops — break when window destroyed
+task.spawn(function()
+    while win.Parent do
+        task.wait(0.8)
+        pcall(updHeld)
+    end
+end)
+
+refs.swapTarget = ""
+refs.swapTargetBox = textbox(tabAnalysis, "Имя цели из индекса (напр. egg5)", S.AutoSwapTarget, function(t)
+    refs.swapTarget = t or ""
+    S.AutoSwapTarget = refs.swapTarget
+    saveCfg()
+end, ord); ord = ord + 1
+
+button(tabAnalysis, "🔁 Заменить в руке", C.accent, function()
+    local target = refs.swapTarget
+    if target == "" then target = refs.swapTargetBox.Text or "" end
+    if target == "" then notify("Укажи имя цели", C.gold); return end
+    local ok2, msg = swapHeldTo(target, true)
+    if ok2 then
+        log(("SWAP held → %s"):format(target), C.green, "success")
+        notify(("Готово: %s"):format(target), C.green)
+    else
+        log(("SWAP FAIL: %s (%s)"):format(target, tostring(msg)), C.red, "fail")
+        notify("Не вышло: "..tostring(msg), C.red)
+    end
+end, ord); ord = ord + 1
+
+button(tabAnalysis, "🔁 Заменить всё в бэкпаке", C.accent2, function()
+    local target = refs.swapTarget
+    if target == "" then target = refs.swapTargetBox.Text or "" end
+    if target == "" then notify("Укажи имя цели", C.gold); return end
+    local n, msg = swapAllBackpack(target, true)
+    if n > 0 then
+        log(("SWAP bp x%d → %s"):format(n, target), C.green, "success")
+        notify(("Заменено: %d"):format(n), C.green)
+    else
+        notify("Нечего менять: "..tostring(msg), C.gold)
+    end
+end, ord); ord = ord + 1
+
+section(tabAnalysis, "Авто-свап при экипировке", "⚡", ord); ord = ord + 1
+refs.autoSwapToggle = toggle(tabAnalysis, "Авто-свап (при взятии в руку)", S.AutoSwapOn, function(on)
+    S.AutoSwapOn = on; saveCfg()
+    if on and S.AutoSwapTarget ~= "" then
+        log(("Auto-swap → %s"):format(S.AutoSwapTarget), C.cyan, "info")
+    end
+end, ord); ord = ord + 1
+label(tabAnalysis, "Свап срабатывает при ChildAdded Tool в Character.", C.dim, ord, 22); ord = ord + 1
+
+section(tabAnalysis, "Индекс (из глоб. скана)", "📚", ord); ord = ord + 1
+local idxScroll = mk("ScrollingFrame", { Size = UDim2.new(1,0,0,160), BackgroundColor3 = C.card,
+    BorderSizePixel = 0, CanvasSize = UDim2.new(0,0,0,0), ScrollBarThickness = 3,
+    ScrollBarImageColor3 = C.accent, LayoutOrder = ord, ZIndex = 3 }, tabAnalysis)
+round(idxScroll, 6); stroke(idxScroll, C.border, 1); pad(idxScroll, 3)
+pcall(function() idxScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y end)
+mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }, idxScroll)
+ord = ord + 1
+
+renderIndexList = function()
+    for _,c in ipairs(idxScroll:GetChildren()) do
+        if not c:IsA("UIListLayout") and not c:IsA("UIPadding") then c:Destroy() end
+    end
+    local entries = {}
+    for name, info in pairs(S.GlobalIndex) do
+        table.insert(entries, {name=name, count=info.count, kind=info.primaryKind or "?"})
+    end
+    table.sort(entries, function(a,b) return a.count > b.count end)
+    for i, e in ipairs(entries) do
+        if i > 60 then break end
+        local row = mk("Frame", { Size = UDim2.new(1,0,0,22), BackgroundColor3 = C.card2,
+            BorderSizePixel = 0, ZIndex = 4 }, idxScroll)
+        round(row, 4)
+        mk("TextLabel", { Size = UDim2.new(1, -80, 1, 0), Position = UDim2.new(0, 6, 0, 0),
+            BackgroundTransparency = 1, Text = ("%s  (%d, %s)"):format(e.name, e.count, e.kind),
+            TextColor3 = C.text, Font = Enum.Font.Code, TextSize = 9,
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 5 }, row)
+        local goB = mk("TextButton", { Size = UDim2.new(0, 68, 0, 18), Position = UDim2.new(1, -72, 0.5, -9),
+            BackgroundColor3 = C.accent, BorderSizePixel = 0, Text = "→ в руку",
+            TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 8,
+            AutoButtonColor = false, Active = true, ZIndex = 5 }, row)
+        round(goB, 4)
+        goB.MouseButton1Click:Connect(function()
+            refs.swapTarget = e.name
+            S.AutoSwapTarget = e.name
+            pcall(function() refs.swapTargetBox.Text = e.name end)
+            saveCfg()
+            local ok2, msg = swapHeldTo(e.name, true)
+            if ok2 then log(("SWAP held → %s"):format(e.name), C.green, "success")
+            else notify("Не вышло: "..tostring(msg), C.red) end
+        end)
+    end
+end
+renderIndexList()
+
+-- ═════════ REPLACE (world items) ═════════
+section(tabAnalysis, "Подмена в мире", "🌍", ord); ord = ord + 1
+label(tabAnalysis, "Клиентская подмена имён. Сервер видит старое.", C.gold, ord, 22); ord = ord + 1
 refs.fromBox = textbox(tabAnalysis, "Исходное (egg1)", "", nil, ord); ord = ord + 1
 refs.toBox = textbox(tabAnalysis, "Новое (egg99)", "", nil, ord); ord = ord + 1
-button(tabAnalysis, "🔁 Заменить", C.orange, function()
+button(tabAnalysis, "🔁 Заменить в мире", C.orange, function()
     local from = refs.fromBox.Text or ""
     local to = refs.toBox.Text or ""
     if from == "" then notify("Введи исходное", C.gold); return end
@@ -1477,46 +1674,55 @@ local function updDet()
         S.Det.PromptCooldown, S.Det.blocked, S.Det.adjusted)
 end
 updDet()
-task.spawn(function() while true do task.wait(1.5); pcall(updDet) end end)
+task.spawn(function()
+    while win.Parent do
+        task.wait(1.5)
+        pcall(updDet)
+    end
+end)
 
--- ═════════ DIAGNOSTICS TAB ═════════
+-- ═════════ DIAG ═════════
 ord = 1
 section(tabDiag, "Executor / API", "🔧", ord); ord = ord + 1
 local diagL = label(tabDiag, "…", C.text, ord, 200); ord = ord + 1
 local function updDiag()
     local ch = LP.Character
     local root = getRoot()
+    local held = getHeldTool()
     local desc = 0
     local okd, d = pcall(function() return #WS:GetDescendants() end)
     if okd then desc = d end
-    local chN = ch and #ch:GetChildren() or 0
     local lines = {
         "Executor: "..executorName(),
         "fireclickdetector: "..tostring(API.fireclickdetector),
         "firetouchinterest: "..tostring(API.firetouchinterest),
         "writefile/readfile: "..tostring(API.writefile).." / "..tostring(API.readfile),
         "queue_on_teleport: "..tostring(API.queue_on_teleport),
-        "toclipboard: "..tostring(API.toclipboard),
         "",
         "Character: "..(ch and "OK" or "nil"),
-        "HumanoidRootPart: "..(root and "OK" or "nil"),
+        "HRP: "..(root and "OK" or "nil"),
         "Backpack: "..(getBP() and "OK" or "nil"),
-        "Character children: "..chN,
-        "Workspace descendants: "..desc,
-        "Gravity: "..tostring(math.floor(WS.Gravity*10)/10),
-        "PlayerGui: OK",
+        "Held tool: "..(held and (held.Name.." ["..held.ClassName.."]") or "—"),
+        "Workspace desc: "..desc,
         "",
-        "Objects scanned: "..S.ScanStats.lastObjects,
-        "Found: "..S.ScanStats.lastFound,
-        "Last scan: "..string.format("%.2fs", S.ScanStats.lastTime),
+        "Last scan objects: "..S.ScanStats.lastObjects,
+        "Last scan found: "..S.ScanStats.lastFound,
+        "Last scan time: "..string.format("%.2fs", S.ScanStats.lastTime),
         "Error: "..(S.ScanStats.lastError ~= "" and S.ScanStats.lastError or "—"),
+        "",
+        "Global index names: "..(function() local n=0; for _ in pairs(S.GlobalIndex) do n=n+1 end; return n end)(),
     }
     diagL.Text = table.concat(lines, "\n")
     diagL.TextColor3 = root and C.green or C.red
 end
 updDiag()
-task.spawn(function() while true do task.wait(2); pcall(updDiag) end end)
-button(tabDiag, "🔄 Обновить", C.accent, function() updDiag(); notify("Обновлено", C.cyan) end, ord); ord = ord + 1
+task.spawn(function()
+    while win.Parent do
+        task.wait(2)
+        pcall(updDiag)
+    end
+end)
+button(tabDiag, "🔄 Обновить", C.accent, function() updDiag(); notify("Ок", C.cyan) end, ord); ord = ord + 1
 button(tabDiag, "🧪 Тест detectItem (10 объектов)", C.cyan, function()
     local desc = getDescBatched()
     local tested, found = 0, 0
@@ -1525,22 +1731,23 @@ button(tabDiag, "🧪 Тест detectItem (10 объектов)", C.cyan, functi
         local o = desc[i]
         pcall(function()
             if o == WS then return end
+            if LP.Character and o:IsDescendantOf(LP.Character) then return end
             if not (o:IsA("Model") or o:IsA("Tool") or o:IsA("BasePart")) then return end
             tested = tested + 1
             local k = detectItem(o)
             if k then found = found + 1; log(("  [%s] %s"):format(k, o.Name), C.cyan, "info") end
         end)
     end
-    log(("TEST: %d/%d found in 10"):format(found, tested), C.accent, "info")
+    log(("TEST: %d/%d found"):format(found, tested), C.accent, "info")
     notify(("Test: %d/%d"):format(found, tested), C.cyan)
 end, ord); ord = ord + 1
 button(tabDiag, "📊 Тест globalScan", C.accent2, function()
     local ok2, a = pcall(globalScan)
-    if ok2 then notify(("Global: %d имён"):format(a.totalNames), C.green)
+    if ok2 then notify(("Global: %d имён"):format(a.totalNames), C.green); renderAnalysis(); renderIndexList()
     else notify("Global err", C.red) end
     updDiag()
 end, ord); ord = ord + 1
-button(tabDiag, "📋 Dump имён (ближние)", C.gold, function()
+button(tabDiag, "📋 Dump ближних имён", C.gold, function()
     local seen, list = {}, {}
     local r = getRoot()
     local desc = getDescBatched()
@@ -1563,17 +1770,8 @@ button(tabDiag, "📋 Dump имён (ближние)", C.gold, function()
     notify(("Dump: %d"):format(#list), C.gold)
 end, ord); ord = ord + 1
 
--- ═════════ SETTINGS TAB ═════════
+-- ═════════ SETTINGS ═════════
 ord = 1
-section(tabSettings, "Возвраты", "↩", ord); ord = ord + 1
-refs.returnEachToggle = toggle(tabSettings, "Возврат между предметами", S.ReturnEach, function(on) S.ReturnEach=on; saveCfg() end, ord); ord = ord + 1
-refs.returnBetweenToggle = toggle(tabSettings, "Возврат между кластерами", S.ReturnBetweenClusters, function(on) S.ReturnBetweenClusters=on; saveCfg() end, ord); ord = ord + 1
-refs.returnEndToggle = toggle(tabSettings, "Возврат в конце", S.ReturnEnd, function(on) S.ReturnEnd=on; saveCfg() end, ord); ord = ord + 1
-refs.repeatToggle = toggle(tabSettings, "Авто-повтор", S.AutoRepeat, function(on) S.AutoRepeat=on; saveCfg() end, ord); ord = ord + 1
-refs.tspToggle = toggle(tabSettings, "TSP внутри кластера", S.TSP, function(on) S.TSP=on; saveCfg() end, ord); ord = ord + 1
-refs.postReturnSlider = slider(tabSettings, "Пауза после возврата", 0, 10, S.PostReturnDelay, function(v) S.PostReturnDelay=v; saveCfg() end, ord, 1); ord = ord + 1
-refs.betweenSlider = slider(tabSettings, "Пауза между предметами", 0, 3, S.BetweenItemsDelay, function(v) S.BetweenItemsDelay=v; saveCfg() end, ord, 2); ord = ord + 1
-
 section(tabSettings, "TP", "🚀", ord); ord = ord + 1
 local tpL = label(tabSettings, "Режим: "..S.TPMode, C.green, ord); ord = ord + 1
 button(tabSettings, "🚶 MoveTo", C.green, function() S.TPMode="moveto"; tpL.Text="Режим: moveto"; tpL.TextColor3=C.green; saveCfg() end, ord); ord = ord + 1
@@ -1581,47 +1779,6 @@ button(tabSettings, "💨 Tween", C.cyan, function() S.TPMode="tween"; tpL.Text=
 button(tabSettings, "⚡ Instant", C.gold, function() S.TPMode="instant"; tpL.Text="Режим: instant"; tpL.TextColor3=C.gold; saveCfg() end, ord); ord = ord + 1
 refs.walkBoostSlider = slider(tabSettings, "WalkBoost", 100, 3000, S.WalkBoost, function(v) S.WalkBoost=v; saveCfg() end, ord); ord = ord + 1
 refs.tweenSlider = slider(tabSettings, "TweenSpeed", 100, 3000, S.TweenSpeed, function(v) S.TweenSpeed=v; saveCfg() end, ord); ord = ord + 1
-
-section(tabSettings, "Скан", "🎚", ord); ord = ord + 1
-refs.scanRangeSlider = slider(tabSettings, "Радиус", 100, 5000, S.ScanRange, function(v) S.ScanRange=v; saveCfg() end, ord); ord = ord + 1
-refs.grabSlider = slider(tabSettings, "Таймаут", 1, 8, S.GrabTimeout, function(v) S.GrabTimeout=v; saveCfg() end, ord); ord = ord + 1
-
-local blHost = mk("Frame", { Size = UDim2.new(1,0,0,24), BackgroundColor3 = C.card,
-    BorderSizePixel = 0, LayoutOrder = ord, ZIndex = 3 }, tabSettings)
-round(blHost, 6); stroke(blHost, C.border, 1)
-mk("TextLabel", { Size = UDim2.new(1,-16,1,0), Position = UDim2.new(0,10,0,0),
-    BackgroundTransparency = 1, Text = "Blacklist:", TextColor3 = C.text,
-    Font = Enum.Font.GothamSemibold, TextSize = 10,
-    TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 4 }, blHost)
-ord = ord + 1
-local blList = mk("Frame", { Size = UDim2.new(1,0,0,80), BackgroundColor3 = C.card,
-    BorderSizePixel = 0, LayoutOrder = ord, ZIndex = 3 }, tabSettings)
-round(blList, 6); stroke(blList, C.border, 1); pad(blList, 3)
-mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }, blList)
-ord = ord + 1
-local function renderBl()
-    for _,c in ipairs(blList:GetChildren()) do if c:IsA("TextButton") or c:IsA("Frame") then c:Destroy() end end
-    for i,name in ipairs(S.Blacklist) do
-        local row = mk("Frame", { Size = UDim2.new(1,0,0,20), BackgroundColor3 = C.card2,
-            BorderSizePixel = 0, LayoutOrder = i, ZIndex = 4 }, blList)
-        round(row, 4)
-        mk("TextLabel", { Size = UDim2.new(1,-28,1,0), Position = UDim2.new(0,6,0,0),
-            BackgroundTransparency = 1, Text = name, TextColor3 = C.text,
-            Font = Enum.Font.Code, TextSize = 9,
-            TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5 }, row)
-        local rm = mk("TextButton", { Size = UDim2.new(0,20,0,16), Position = UDim2.new(1,-22,0.5,-8),
-            BackgroundColor3 = C.red, BorderSizePixel = 0, Text = "×",
-            TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 11,
-            AutoButtonColor = false, Active = true, ZIndex = 5 }, row)
-        round(rm, 3)
-        rm.MouseButton1Click:Connect(function() table.remove(S.Blacklist, i); saveCfg(); renderBl() end)
-    end
-end
-renderBl()
-refs.blInput = textbox(tabSettings, "Добавить в blacklist", "", function(t)
-    t = string.match(t or "", "^%s*(.-)%s*$") or ""
-    if t~="" then table.insert(S.Blacklist, t); saveCfg(); renderBl(); refs.blInput.Text="" end
-end, ord); ord = ord + 1
 
 section(tabSettings, "Профили", "💾", ord); ord = ord + 1
 for slot = 1, 3 do
@@ -1637,162 +1794,4 @@ for slot = 1, 3 do
         TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 9,
         AutoButtonColor = false, Active = true, ZIndex = 4 }, row)
     round(svBtn, 5)
-    svBtn.MouseButton1Click:Connect(function() saveSlot(slot); notify("Слот "..slot.." save", C.green) end)
-    local ldBtn = mk("TextButton", { Size = UDim2.new(0,80,0,24), Position = UDim2.new(1,-86,0.5,-12),
-        BackgroundColor3 = C.accent2, BorderSizePixel = 0, Text = "Load",
-        TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 9,
-        AutoButtonColor = false, Active = true, ZIndex = 4 }, row)
-    round(ldBtn, 5)
-    ldBtn.MouseButton1Click:Connect(function()
-        if loadSlot(slot) then
-            pcall(function()
-                refs.speedSlider.Set(S.Speed.val, false); refs.speedToggle.Set(S.Speed.on, false); if S.Speed.on then setSpeed(true,S.Speed.val) end
-                refs.jumpSlider.Set(S.Jump.val, false); refs.jumpToggle.Set(S.Jump.on, false); if S.Jump.on then setJump(true,S.Jump.val) end
-                refs.flyToggle.Set(S.Fly.on, false); if S.Fly.on then setFly(true) end
-                refs.noclipToggle.Set(S.Noclip.on, false); setNoclip(S.Noclip.on)
-                refs.returnEachToggle.Set(S.ReturnEach, false)
-                refs.returnBetweenToggle.Set(S.ReturnBetweenClusters, false)
-                refs.returnEndToggle.Set(S.ReturnEnd, false)
-                refs.repeatToggle.Set(S.AutoRepeat, false)
-                refs.tspToggle.Set(S.TSP, false)
-                refs.clusterSlider.Set(S.ClusterRadius, false)
-                refs.postReturnSlider.Set(S.PostReturnDelay, false)
-                refs.betweenSlider.Set(S.BetweenItemsDelay, false)
-                refs.walkBoostSlider.Set(S.WalkBoost, false)
-                refs.tweenSlider.Set(S.TweenSpeed, false)
-                refs.scanRangeSlider.Set(S.ScanRange, false)
-                refs.grabSlider.Set(S.GrabTimeout, false)
-                updSpawnL(); renderBl()
-            end)
-            notify("Слот "..slot.." load", C.cyan)
-        else notify("Слот "..slot.." пуст", C.gold) end
-    end)
-    ord = ord + 1
-end
-
-section(tabSettings, "Авто-скан", "🔄", ord); ord = ord + 1
-refs.autoscanToggle = toggle(tabSettings, "Авто-скан", S.AutoScanOn, function(on)
-    S.AutoScanOn=on; if on then startAutoScan() else stopAutoScan() end; saveCfg()
-end, ord); ord = ord + 1
-refs.autoscanSlider = slider(tabSettings, "Интервал", 5, 300, S.AutoScanInterval, function(v) S.AutoScanInterval=v; saveCfg() end, ord); ord = ord + 1
-if S.AutoScanOn then task.delay(0.3, startAutoScan) end
-
-section(tabSettings, "Прочее", "⚙", ord); ord = ord + 1
-refs.nativeNotifyToggle = toggle(tabSettings, "Roblox-уведомления", S.NativeNotify, function(on) S.NativeNotify=on; saveCfg() end, ord); ord = ord + 1
-refs.urlBox = textbox(tabSettings, "URL для реинжекта", S.ScriptURL, function(t) S.ScriptURL=t; saveCfg() end, ord); ord = ord + 1
-button(tabSettings, "🔁 Rejoin", C.orange, function()
-    notify("Переподключаюсь...", C.orange); task.wait(0.3); rejoin(S.ScriptURL)
-end, ord); ord = ord + 1
-local statsL = label(tabSettings, "…", C.cyan, ord, 36); ord = ord + 1
-local function updStats()
-    local dt = tick()-S.SessionStart
-    local mins = dt/60
-    local rate = mins>0 and (S.SessionTaken/mins) or 0
-    statsL.Text = ("Взято: %d · %.1fм · %.1f/мин · Всего: %d"):format(S.SessionTaken, mins, rate, progCount())
-end
-updStats()
-task.spawn(function() while true do task.wait(2); pcall(updStats) end end)
-button(tabSettings, "🧹 Сброс прогресса", C.red, function()
-    S.Progress = {}; saveProg(); updProgBar(); notify("Сброс", C.red)
-end, ord); ord = ord + 1
-
--- ═════════ LOG TAB ═════════
-ord = 1
-section(tabLog, "Фильтр", "🎚", ord); ord = ord + 1
-local fRow = mk("Frame", { Size = UDim2.new(1,0,0,26), BackgroundColor3 = C.card,
-    BorderSizePixel = 0, LayoutOrder = ord, ZIndex = 3 }, tabLog)
-round(fRow, 6); stroke(fRow, C.border, 1)
-mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, FillDirection = Enum.FillDirection.Horizontal,
-    Padding = UDim.new(0, 3), VerticalAlignment = Enum.VerticalAlignment.Center,
-    HorizontalAlignment = Enum.HorizontalAlignment.Center }, fRow)
-mk("UIPadding", { PaddingTop = UDim.new(0, 3), PaddingBottom = UDim.new(0, 3) }, fRow)
-ord = ord + 1
-local fBtns = {}
-local function setF(f)
-    logFilter = f
-    for k,b in pairs(fBtns) do
-        b.BackgroundColor3 = (k==f) and C.accent or C.card2
-        b.TextColor3 = (k==f) and Color3.new(1,1,1) or C.text
-    end
-    if logLbl then
-        local arr, shown = {}, 0
-        for i=1,#logLines do
-            if logFilter=="all" or logLines[i].tag==logFilter then
-                table.insert(arr, logLines[i].html); shown=shown+1
-                if shown>=40 then break end
-            end
-        end
-        logLbl.Text = table.concat(arr, "\n")
-    end
-end
-for _, f in ipairs({"all","success","fail","tp","info"}) do
-    local b = mk("TextButton", { Size = UDim2.new(1/5, -3, 0, 20),
-        BackgroundColor3 = (f=="all") and C.accent or C.card2, BorderSizePixel = 0,
-        Text = f, TextColor3 = (f=="all") and Color3.new(1,1,1) or C.text,
-        Font = Enum.Font.GothamBold, TextSize = 9, AutoButtonColor = false, Active = true, ZIndex = 4 }, fRow)
-    round(b, 4)
-    b.MouseButton1Click:Connect(function() setF(f) end)
-    fBtns[f] = b
-end
-logLbl = mk("TextLabel", { Size = UDim2.new(1,0,0,420), BackgroundColor3 = C.card2,
-    BorderSizePixel = 0, Text = "Жду...", TextColor3 = C.text,
-    Font = Enum.Font.Code, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
-    TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true, RichText = true,
-    LayoutOrder = ord, ZIndex = 3 }, tabLog)
-round(logLbl, 6); stroke(logLbl, C.border, 1); pad(logLbl, 6)
-ord = ord + 1
-button(tabLog, "🧹 Очистить", C.red, function() logLines={}; if logLbl then logLbl.Text="" end end, ord); ord = ord + 1
-
--- HOTKEYS
-UIS.InputBegan:Connect(function(i, gp)
-    if gp then return end
-    if i.KeyCode == Enum.KeyCode.F1 then setMinimized(not S.Minimized) end
-    if i.KeyCode == Enum.KeyCode.F2 then
-        S.Auto=false
-        if S.AutoThread then pcall(task.cancel, S.AutoThread); S.AutoThread=nil end
-        setSub("stop"); notify("F2 стоп", C.red)
-    end
-    if i.KeyCode == Enum.KeyCode.F3 then
-        pcall(function()
-            scanAll(); applyVis()
-            if scanLabel then scanLabel.Text = ("Предметов: %d"):format(#S.Items) end
-            if clusterLabel then clusterLabel.Text = ("Кластеров: %d"):format(#S.Clusters) end
-            renderList(); updProgBar()
-        end)
-        notify("F3 скан", C.cyan)
-    end
-    if i.KeyCode == Enum.KeyCode.F4 then switchTab("main") end
-    if i.KeyCode == Enum.KeyCode.F5 then switchTab("phys") end
-    if i.KeyCode == Enum.KeyCode.F6 then switchTab("scan") end
-    if i.KeyCode == Enum.KeyCode.F7 then switchTab("an") end
-    if i.KeyCode == Enum.KeyCode.F8 then switchTab("diag") end
-    if i.KeyCode == Enum.KeyCode.F9 then switchTab("settings") end
-    if i.KeyCode == Enum.KeyCode.F10 then
-        local ok2 = pcall(function() globalScan(); renderAnalysis() end)
-        notify(ok2 and "F10 global" or "F10 err", ok2 and C.cyan or C.red)
-    end
-end)
-
--- auto global scan
-task.delay(2, function()
-    if S.AutoGlobalScan then
-        pcall(function()
-            globalScan(); renderAnalysis()
-            log(("Авто-глоб скан: %d имён"):format((function() local n=0; for _ in pairs(S.GlobalIndex) do n=n+1 end; return n end)()), C.cyan, "info")
-        end)
-    end
-end)
-
-switchTab("main")
-notify("Kaisar v15 загружен", C.accent)
-task.delay(0.5, function() notify("SOLARA · скан устойчив", C.cyan) end)
-task.delay(1, function() notify("Anti-detect активен постоянно", C.green) end)
-
-end)
-
-if ok then
-    print("[Kaisar Lite v15] ✓ OK")
-else
-    warn("[Kaisar Lite v15] FATAL: " .. tostring(err))
-    if debug and debug.traceback then warn(debug.traceback()) end
-end
+    svBtn.MouseButton1Click:
