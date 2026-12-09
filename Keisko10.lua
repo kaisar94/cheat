@@ -1,7 +1,7 @@
 -- Luau, Roblox executor, client-side
--- Kaisar Lite v11 — tabbed UI, progress bar, search, filter manager, stats, profiles
+-- Kaisar Lite v12 — physics tab: hipheight, health, scale, mass, gravity, infjump, god
 
-print("[Kaisar Lite v11] BOOT")
+print("[Kaisar Lite v12] BOOT")
 local ok, err = pcall(function()
 
 local Players = game:GetService("Players")
@@ -20,15 +20,15 @@ if not PlayerGui then
     local t0 = tick()
     repeat task.wait(0.1); PlayerGui = getPG() until PlayerGui or tick() - t0 > 10
 end
-if not PlayerGui then warn("[Kaisar v11] нет PlayerGui"); return end
+if not PlayerGui then warn("[Kaisar v12] нет PlayerGui"); return end
 
 for _, o in ipairs(PlayerGui:GetChildren()) do
     if o:IsA("ScreenGui") and o.Name:match("^Kaisar") then pcall(function() o:Destroy() end) end
 end
 
-local CFG_MAIN = "kaisar_v11.json"
-local CFG_SLOT = "kaisar_v11_slot%d.json"
-local PROG_PATH = "kaisar_v11_progress.json"
+local CFG_MAIN = "kaisar_v12.json"
+local CFG_SLOT = "kaisar_v12_slot%d.json"
+local PROG_PATH = "kaisar_v12_progress.json"
 
 local C = {
     bg=Color3.fromRGB(11,11,17), card=Color3.fromRGB(22,22,32), card2=Color3.fromRGB(31,31,44),
@@ -120,6 +120,11 @@ local S = {
     Jump = {on=false, val=300, conn=nil},
     Fly = {on=false, speed=80, bv=nil, bg=nil},
     Noclip = {on=false, conn=nil},
+    Phys = {
+        HipHeight = 2, Health = 100, MaxHealth = 100, Scale = 1.0,
+        Mass = 1, Gravity = 196.2, InfJump = false, God = false,
+        ApplyHealthOnSlider = false,
+    },
     Eggs = {}, Locations = {}, CurrentLocation = nil,
     ScanRange = 2000, TPMode = "moveto",
     WalkBoost = 500, TweenSpeed = 500, MoveTimeout = 5,
@@ -129,8 +134,7 @@ local S = {
     PostReturnDelay = 1.0, BetweenEggsDelay = 0.15,
     AutoRepeat = false, Minimized = false, TSP = true,
     AntiAFK = false, AntiAFKThread = nil,
-    Blacklist = {}, Whitelist = {},
-    Progress = {},
+    Blacklist = {}, Whitelist = {}, Progress = {},
     HighlightOn = false, ESPOn = false,
     HighlightObjs = {}, ESPObjs = {},
     ScriptURL = "",
@@ -143,13 +147,14 @@ local S = {
 
 -- ═════════ SAVE/LOAD ═════════
 local function safeWrite(path, data) pcall(function() writefile(path, data) end) end
-local function safeRead(path)
-    local ok2, d; pcall(function() d = readfile(path) end); return d
-end
+local function safeRead(path) local ok2, d; pcall(function() d = readfile(path) end); return d end
 local function cfgSerialize()
     return HttpSvc:JSONEncode({
         Speed={on=S.Speed.on, val=S.Speed.val}, Jump={on=S.Jump.on, val=S.Jump.val},
         Fly={on=S.Fly.on, speed=S.Fly.speed}, Noclip=S.Noclip.on,
+        Phys={HipHeight=S.Phys.HipHeight, Health=S.Phys.Health, MaxHealth=S.Phys.MaxHealth,
+              Scale=S.Phys.Scale, Mass=S.Phys.Mass, Gravity=S.Phys.Gravity,
+              InfJump=S.Phys.InfJump, God=S.Phys.God},
         ScanRange=S.ScanRange, TPMode=S.TPMode, WalkBoost=S.WalkBoost, TweenSpeed=S.TweenSpeed,
         SpawnPos=S.SpawnPos and {X=S.SpawnPos.X, Y=S.SpawnPos.Y, Z=S.SpawnPos.Z} or nil,
         SpawnReturnEach=S.SpawnReturnEach, SpawnReturnEnd=S.SpawnReturnEnd,
@@ -168,6 +173,16 @@ local function cfgApply(c)
     if type(c.Jump) == "table" then S.Jump.on = c.Jump.on == true; S.Jump.val = tonumber(c.Jump.val) or S.Jump.val end
     if type(c.Fly) == "table" then S.Fly.on = c.Fly.on == true; S.Fly.speed = tonumber(c.Fly.speed) or S.Fly.speed end
     S.Noclip.on = c.Noclip == true
+    if type(c.Phys) == "table" then
+        S.Phys.HipHeight = tonumber(c.Phys.HipHeight) or S.Phys.HipHeight
+        S.Phys.Health = tonumber(c.Phys.Health) or S.Phys.Health
+        S.Phys.MaxHealth = tonumber(c.Phys.MaxHealth) or S.Phys.MaxHealth
+        S.Phys.Scale = tonumber(c.Phys.Scale) or S.Phys.Scale
+        S.Phys.Mass = tonumber(c.Phys.Mass) or S.Phys.Mass
+        S.Phys.Gravity = tonumber(c.Phys.Gravity) or S.Phys.Gravity
+        S.Phys.InfJump = c.Phys.InfJump == true
+        S.Phys.God = c.Phys.God == true
+    end
     S.ScanRange = tonumber(c.ScanRange) or S.ScanRange
     S.TPMode = c.TPMode or S.TPMode
     S.WalkBoost = tonumber(c.WalkBoost) or S.WalkBoost
@@ -195,15 +210,13 @@ local function cfgApply(c)
 end
 local function saveConfig() safeWrite(CFG_MAIN, cfgSerialize()) end
 local function loadConfig()
-    local raw = safeRead(CFG_MAIN)
-    if not raw or raw == "" then return end
+    local raw = safeRead(CFG_MAIN); if not raw or raw == "" then return end
     local ok2, c = pcall(function() return HttpSvc:JSONDecode(raw) end)
     if ok2 then cfgApply(c) end
 end
 local function saveSlot(n) safeWrite((CFG_SLOT):format(n), cfgSerialize()) end
 local function loadSlot(n)
-    local raw = safeRead((CFG_SLOT):format(n))
-    if not raw or raw == "" then return false end
+    local raw = safeRead((CFG_SLOT):format(n)); if not raw or raw == "" then return false end
     local ok2, c = pcall(function() return HttpSvc:JSONDecode(raw) end)
     if ok2 then cfgApply(c); saveConfig(); return true end
     return false
@@ -221,6 +234,105 @@ local function progressCount() local n=0; for _ in pairs(S.Progress) do n=n+1 en
 local function inList(l, v) for _, x in ipairs(l) do if x == v then return true end end; return false end
 
 loadConfig(); loadProgress()
+
+-- ═════════ PHYSICS ═════════
+local function applyPhysicsAll()
+    local h = getHum(); if not h then return end
+    pcall(function() h.HipHeight = S.Phys.HipHeight end)
+    pcall(function()
+        local sc = S.Phys.Scale
+        h.BodyDepthScale = sc; h.BodyHeightScale = sc
+        h.BodyWidthScale = sc; h.BodyProportionScale = sc
+        h.HeadScale = sc
+    end)
+    if S.Phys.God then
+        pcall(function() h.MaxHealth = math.huge; h.Health = h.MaxHealth end)
+    else
+        if S.Phys.ApplyHealthOnSlider then
+            pcall(function() h.MaxHealth = S.Phys.MaxHealth; h.Health = S.Phys.Health end)
+        end
+    end
+end
+
+local function setHipHeight(v)
+    S.Phys.HipHeight = v
+    local h = getHum(); if h then pcall(function() h.HipHeight = v end) end
+end
+local function setScale(sc)
+    S.Phys.Scale = sc
+    local h = getHum(); if h then
+        pcall(function()
+            h.BodyDepthScale = sc; h.BodyHeightScale = sc
+            h.BodyWidthScale = sc; h.BodyProportionScale = sc
+            h.HeadScale = sc
+        end)
+    end
+end
+local function setGravity(g)
+    S.Phys.Gravity = g
+    pcall(function() WS.Gravity = g end)
+end
+local function setMaxHealth(v)
+    S.Phys.MaxHealth = v
+    local h = getHum(); if h then pcall(function() h.MaxHealth = v end) end
+end
+local function setHealth(v)
+    S.Phys.Health = v
+    local h = getHum(); if h then pcall(function() h.Health = v end) end
+end
+
+-- Infinite jump
+local infJumpConn
+local function startInfJump()
+    if infJumpConn then return end
+    infJumpConn = UIS.JumpRequest:Connect(function()
+        if not S.Phys.InfJump then return end
+        local h = getHum(); if h then pcall(function() h.Jump = true end) end
+    end)
+end
+local function stopInfJump() if infJumpConn then infJumpConn:Disconnect(); infJumpConn = nil end end
+
+-- God mode loop
+local godConn
+local function startGod()
+    if godConn then return end
+    godConn = RunService.Heartbeat:Connect(function()
+        if not S.Phys.God then return end
+        local h = getHum(); if h then pcall(function() h.MaxHealth = math.huge; h.Health = h.MaxHealth end) end
+    end)
+end
+local function stopGod() if godConn then godConn:Disconnect(); godConn = nil end end
+
+-- Mass push loop
+local pushConn
+local function startMassPush()
+    if pushConn then return end
+    pushConn = RunService.Heartbeat:Connect(function()
+        if S.Phys.Mass <= 1 then return end
+        local h = getHum(); if not h then return end
+        local r = getRoot(); if not r then return end
+        local dir = h.MoveDirection
+        if dir.Magnitude < 0.05 then
+            local bf = r:FindFirstChild("KaisarPush")
+            if bf then bf.Force = Vector3.zero end
+            return
+        end
+        local bf = r:FindFirstChild("KaisarPush")
+        if not bf then
+            bf = Instance.new("BodyForce"); bf.Name = "KaisarPush"; bf.Parent = r
+        end
+        bf.Force = dir * (S.Phys.Mass * 500)
+    end)
+end
+startMassPush()
+
+LP.CharacterAdded:Connect(function(char)
+    task.wait(0.6)
+    pcall(applyPhysicsAll)
+    if S.Phys.InfJump then startInfJump() end
+    if S.Phys.God then startGod() end
+end)
+task.delay(0.3, applyPhysicsAll)
 
 -- ═════════ SPEED/JUMP/FLY/NOCLIP ═════════
 local function setSpeed(on, val)
@@ -312,10 +424,7 @@ local function tpTween(p, sp)
     end)
     return true
 end
-local function tpInstant(p)
-    local r = getRoot(); if not r then return false end
-    r.CFrame = CFrame.new(p); return true
-end
+local function tpInstant(p) local r = getRoot(); if not r then return false end; r.CFrame = CFrame.new(p); return true end
 local function tpTo(p)
     if not p or not getRoot() then return false end
     if S.TPMode == "moveto" then return tpMoveTo(p)
@@ -386,12 +495,10 @@ local function addLog(html, plain, tag)
     if #logLines > 80 then table.remove(logLines) end
     if logLbl then
         pcall(function()
-            local arr = {}
-            local shown = 0
+            local arr, shown = {}, 0
             for i = 1, #logLines do
                 if logFilter == "all" or logLines[i].tag == logFilter then
-                    table.insert(arr, logLines[i].html)
-                    shown = shown + 1
+                    table.insert(arr, logLines[i].html); shown = shown + 1
                     if shown >= 40 then break end
                 end
             end
@@ -407,13 +514,10 @@ end
 local function setHeaderSub(t) if headerSub then pcall(function() headerSub.Text = t end) end end
 local function updateProgressBar()
     if not progressBar then return end
-    local total = #S.Eggs
-    local taken = 0
+    local total = #S.Eggs; local taken = 0
     for _, e in ipairs(S.Eggs) do if S.Progress[e.name] then taken = taken + 1 end end
     local pct = total > 0 and (taken / total) or 0
-    pcall(function()
-        progressBar.Size = UDim2.new(pct, 0, 1, 0)
-    end)
+    pcall(function() progressBar.Size = UDim2.new(pct, 0, 1, 0) end)
 end
 
 local function scanAll()
@@ -426,11 +530,8 @@ local function scanAll()
            and (o:IsA("Model") or o:IsA("Tool") or o:IsA("BasePart"))
            and isEgg(o) then
             if #S.Blacklist > 0 and inList(S.Blacklist, o.Name) then
-                -- skip
             elseif #S.Whitelist > 0 and not inList(S.Whitelist, o.Name) then
-                -- skip
             elseif S.FilterOnlyNew and S.Progress[o.Name] then
-                -- skip (уже взят)
             else
                 local p = objPos(o)
                 if p then
@@ -475,7 +576,7 @@ local function buildRoute(eggs)
     return route
 end
 
--- ═════════ HIGHLIGHT / ESP ═════════
+-- ═════════ VISUALS ═════════
 local function clearVisuals()
     for _, h in ipairs(S.HighlightObjs) do pcall(function() h:Destroy() end) end
     for _, b in ipairs(S.ESPObjs) do pcall(function() b:Destroy() end) end
@@ -563,7 +664,7 @@ end
 -- ═════════ STEAL ═════════
 local function stealOne(egg)
     if not egg or not egg.obj or not egg.obj.Parent then return false end
-    if not waitForChar(3) then log("нет персонажа — пропуск", C.gold, "fail"); return false end
+    if not waitForChar(3) then log("нет персонажа", C.gold, "fail"); return false end
     log(("→ %s (%.0fm)"):format(egg.name, egg.dist), C.cyan, "tp")
     sound(SFX.tp)
     tpTo(egg.pos + Vector3.new(0, 2, 0))
@@ -589,7 +690,7 @@ local function stealAll()
     if S.AutoThread then return end
     if #S.Eggs == 0 then
         scanAll(); applyVisuals()
-        if #S.Eggs == 0 then log("Нет яиц в радиусе", C.gold, "fail"); return end
+        if #S.Eggs == 0 then log("Нет яиц", C.gold, "fail"); return end
     end
     S.Auto = true; S.Total = 0; S.Fail = 0
     local route = buildRoute(S.Eggs)
@@ -599,12 +700,30 @@ local function stealAll()
             local total = #route
             log(("═══ Раунд %d: %d яиц @ %s ═══"):format(round, total, S.CurrentLocation or "?"), C.accent, "info")
             setHeaderSub(("R%d · 0/%d"):format(round, total))
+            local lastPos, stuckT = nil, 0
             for i, e in ipairs(route) do
                 if not S.Auto then break end
                 if e.obj and e.obj.Parent then
                     stealOne(e)
                     setHeaderSub(("R%d · %d/%d"):format(round, i, total))
                     if S.BetweenEggsDelay > 0 then task.wait(S.BetweenEggsDelay) end
+                    -- reset stuck
+                    if S.ResetStuck then
+                        local r = getRoot()
+                        if r then
+                            if lastPos and (r.Position - lastPos).Magnitude < 1 then
+                                stuckT = stuckT + 1
+                                if stuckT >= S.StuckThreshold then
+                                    log("Reset (застрял)", C.gold, "fail")
+                                    pcall(function()
+                                        local h = getHum(); if h then h.Health = 0 end
+                                    end)
+                                    stuckT = 0
+                                end
+                            else stuckT = 0 end
+                            lastPos = r.Position
+                        end
+                    end
                 end
             end
             if S.SpawnReturnEnd and S.SpawnPos then
@@ -619,13 +738,13 @@ local function stealAll()
             end
             if not S.Auto then break end
             if not S.AutoRepeat then
-                log(("═══ END: %d собрано, %d пропущено ═══"):format(S.Total, S.Fail), C.accent, "info")
+                log(("═══ END: %d / %d ═══"):format(S.Total, S.Fail), C.accent, "info")
                 setHeaderSub(("END: %d ✓ / %d ✗"):format(S.Total, S.Fail))
                 break
             end
             scanAll(); applyVisuals()
             if #S.Eggs == 0 then
-                log(("═══ END (нет яиц) ═══"), C.accent, "info")
+                log("═══ END (нет яиц) ═══", C.accent, "info")
                 setHeaderSub(("END: %d ✓ / %d ✗"):format(S.Total, S.Fail))
                 break
             end
@@ -644,13 +763,12 @@ gui.Name = "KaisarLite"; gui.ResetOnSpawn = false; gui.DisplayOrder = 100
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Global; gui.Parent = PlayerGui
 
 local EXPANDED = UDim2.new(0, 500, 0, 720)
-local COLLAPSED = UDim2.new(0, 280, 0, 52)
+local COLLAPSED = UDim2.new(0, 300, 0, 52)
 
 local win = mk("Frame", { Size = EXPANDED, Position = UDim2.new(0.5, -250, 0.5, -360),
     BackgroundColor3 = C.bg, BorderSizePixel = 0, Active = true, ClipsDescendants = true, ZIndex = 1 }, gui)
 round(win, 14); stroke(win, C.border, 1)
 
--- Header
 local header = mk("Frame", { Size = UDim2.new(1, 0, 0, 58), BackgroundColor3 = C.card, BorderSizePixel = 0, ZIndex = 2 }, win)
 round(header, 14)
 mk("Frame", { Size = UDim2.new(1, 0, 0, 22), Position = UDim2.new(0, 0, 1, -22),
@@ -663,16 +781,16 @@ mk("TextLabel", { Size = UDim2.new(1,0,1,0), BackgroundTransparency = 1, Text = 
     TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBlack, TextSize = 20, ZIndex = 4 }, logoFrame)
 
 local titleLabel = mk("TextLabel", { Size = UDim2.new(0, 320, 0, 20), Position = UDim2.new(0, 58, 0, 10),
-    BackgroundTransparency = 1, Text = "Kaisar Lite v11",
+    BackgroundTransparency = 1, Text = "Kaisar Lite v12",
     TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 16,
     TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, header)
 headerSub = mk("TextLabel", { Size = UDim2.new(0, 320, 0, 14), Position = UDim2.new(0, 58, 0, 32),
-    BackgroundTransparency = 1, Text = "full kit · tabs · save/load · hotkeys",
+    BackgroundTransparency = 1, Text = "physics · tabs · save/load",
     TextColor3 = C.dim, Font = Enum.Font.Gotham, TextSize = 10,
     TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, header)
 
 local statusLabel = mk("TextLabel", { Size = UDim2.new(0, 200, 0, 18), Position = UDim2.new(0, 14, 0.5, -9),
-    BackgroundTransparency = 1, Text = "Kaisar v11 · idle",
+    BackgroundTransparency = 1, Text = "Kaisar v12 · idle",
     TextColor3 = C.text, Font = Enum.Font.Code, TextSize = 11,
     TextXAlignment = Enum.TextXAlignment.Left, Visible = false, ZIndex = 3 }, header)
 
@@ -689,7 +807,6 @@ local closeBtn = mk("TextButton", { Size = UDim2.new(0, 30, 0, 30), Position = U
 round(closeBtn, 8)
 closeBtn.MouseButton1Click:Connect(function() saveConfig(); gui:Destroy() end)
 
--- Progress bar
 local progBg = mk("Frame", { Size = UDim2.new(1, -20, 0, 4), Position = UDim2.new(0, 10, 0, 54),
     BackgroundColor3 = C.card2, BorderSizePixel = 0, ZIndex = 3 }, header)
 round(progBg, 2)
@@ -697,13 +814,15 @@ progressBar = mk("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = C.g
     BorderSizePixel = 0, ZIndex = 4 }, progBg)
 round(progressBar, 2); gradient(progressBar, C.green, C.cyan)
 
--- Tabs bar
+-- 5 tabs
+local TAB_COUNT = 5
 local tabBar = mk("Frame", { Size = UDim2.new(1, -16, 0, 34), Position = UDim2.new(0, 8, 0, 64),
     BackgroundColor3 = C.card, BorderSizePixel = 0, ZIndex = 2 }, win)
 round(tabBar, 10); stroke(tabBar, C.border, 1)
 mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, FillDirection = Enum.FillDirection.Horizontal,
     Padding = UDim.new(0, 2), VerticalAlignment = Enum.VerticalAlignment.Center }, tabBar)
-local tabBarPad = mk("UIPadding", { PaddingLeft = UDim.new(0, 4), PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4) }, tabBar)
+mk("UIPadding", { PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4),
+    PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4) }, tabBar)
 
 local tabFrames = {}
 local tabButtons = {}
@@ -729,9 +848,9 @@ local function switchTab(name)
 end
 
 local function addTab(name, label, icon)
-    local btn = mk("TextButton", { Size = UDim2.new(1/4, -4, 1, 0), BackgroundColor3 = C.card2,
-        BorderSizePixel = 0, Text = (icon and icon.." " or "")..label, TextColor3 = C.text,
-        Font = Enum.Font.GothamBold, TextSize = 11, AutoButtonColor = false, Active = true, ZIndex = 3 }, tabBar)
+    local btn = mk("TextButton", { Size = UDim2.new(1/TAB_COUNT, -2, 1, 0), BackgroundColor3 = C.card2,
+        BorderSizePixel = 0, Text = (icon and icon or "").." "..label, TextColor3 = C.text,
+        Font = Enum.Font.GothamBold, TextSize = 10, AutoButtonColor = false, Active = true, ZIndex = 3 }, tabBar)
     round(btn, 6)
     btn.MouseButton1Click:Connect(function() switchTab(name) end)
     tabButtons[name] = btn
@@ -741,8 +860,9 @@ local function addTab(name, label, icon)
 end
 
 local tabMain = addTab("main", "Главное", "🏠")
-local tabSettings = addTab("settings", "Настройки", "⚙")
-local tabTools = addTab("tools", "Инструменты", "🧰")
+local tabPhys = addTab("phys", "Физика", "🏋")
+local tabSettings = addTab("settings", "Настр.", "⚙")
+local tabTools = addTab("tools", "Инстр.", "🧰")
 local tabLog = addTab("log", "Лог", "📜")
 
 local function setMinimized(v)
@@ -890,12 +1010,8 @@ local function button(parent, label, color, cb, order, height)
         round(g, 8); gradient(g, color, C.accent2)
         b.TextColor3 = Color3.new(1, 1, 1)
     end
-    b.MouseEnter:Connect(function()
-        TweenSvc:Create(b, TweenInfo.new(0.15), {BackgroundColor3 = C.hover}):Play()
-    end)
-    b.MouseLeave:Connect(function()
-        TweenSvc:Create(b, TweenInfo.new(0.15), {BackgroundColor3 = C.card2}):Play()
-    end)
+    b.MouseEnter:Connect(function() TweenSvc:Create(b, TweenInfo.new(0.15), {BackgroundColor3 = C.hover}):Play() end)
+    b.MouseLeave:Connect(function() TweenSvc:Create(b, TweenInfo.new(0.15), {BackgroundColor3 = C.card2}):Play() end)
     b.MouseButton1Click:Connect(function() pcall(cb) end)
     return b
 end
@@ -922,7 +1038,6 @@ local function label(parent, text, color, order, height)
     return l
 end
 
--- notifications
 local nHost = mk("Frame", { Size = UDim2.new(0, 260, 0, 100), Position = UDim2.new(1, -280, 0, 60),
     BackgroundTransparency = 1, ZIndex = 20 }, gui)
 mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6) }, nHost)
@@ -947,7 +1062,6 @@ local function notify(text, color)
     end)
 end
 
--- refs для синхронизации при загрузке профилей
 local refs = {}
 
 -- ═════════ MAIN TAB ═════════
@@ -956,15 +1070,11 @@ section(tabMain, "Скорость / Прыжок", "⚡", ord); ord = ord + 1
 refs.speedSlider = slider(tabMain, "WalkSpeed", 16, 10000, S.Speed.val, function(v)
     S.Speed.val = v; if S.Speed.on then setSpeed(true, v) end; saveConfig()
 end, ord); ord = ord + 1
-refs.speedToggle = toggle(tabMain, "Speedhack", S.Speed.on, function(on)
-    setSpeed(on, refs.speedSlider.Value); saveConfig()
-end, ord); ord = ord + 1
+refs.speedToggle = toggle(tabMain, "Speedhack", S.Speed.on, function(on) setSpeed(on, refs.speedSlider.Value); saveConfig() end, ord); ord = ord + 1
 refs.jumpSlider = slider(tabMain, "JumpPower", 50, 10000, S.Jump.val, function(v)
     S.Jump.val = v; if S.Jump.on then setJump(true, v) end; saveConfig()
 end, ord); ord = ord + 1
-refs.jumpToggle = toggle(tabMain, "Jumphack", S.Jump.on, function(on)
-    setJump(on, refs.jumpSlider.Value); saveConfig()
-end, ord); ord = ord + 1
+refs.jumpToggle = toggle(tabMain, "Jumphack", S.Jump.on, function(on) setJump(on, refs.jumpSlider.Value); saveConfig() end, ord); ord = ord + 1
 
 section(tabMain, "Полёт / Noclip", "🪂", ord); ord = ord + 1
 refs.flySlider = slider(tabMain, "Fly speed", 10, 500, S.Fly.speed, function(v) S.Fly.speed = v; saveConfig() end, ord); ord = ord + 1
@@ -974,11 +1084,10 @@ refs.noclipToggle = toggle(tabMain, "Noclip", S.Noclip.on, function(on) setNocli
 section(tabMain, "Сканер (только egg<N>)", "🔍", ord); ord = ord + 1
 scanLabel = label(tabMain, "Яиц: 0", C.dim, ord); ord = ord + 1
 locLabel = label(tabMain, "Локация: —", C.dim, ord); ord = ord + 1
-refs.searchBox = textbox(tabMain, "Поиск по имени (напр. egg1)", "", function(t)
-    refs.searchQuery = t
-end, ord); ord = ord + 1
 refs.searchQuery = ""
-
+refs.searchBox = textbox(tabMain, "Поиск по имени (egg1, egg2...)", "", function(t)
+    refs.searchQuery = t or ""
+end, ord); ord = ord + 1
 refs.locToggle = toggle(tabMain, "Только текущая локация", S.LocationOnly, function(on) S.LocationOnly = on; saveConfig() end, ord); ord = ord + 1
 refs.filterNewToggle = toggle(tabMain, "Только не взятые", S.FilterOnlyNew, function(on) S.FilterOnlyNew = on; saveConfig() end, ord); ord = ord + 1
 refs.hlToggle = toggle(tabMain, "Highlight яиц", S.HighlightOn, function(on) S.HighlightOn = on; saveConfig(); applyVisuals() end, ord); ord = ord + 1
@@ -1058,6 +1167,75 @@ button(tabMain, "⏹ СТОП", C.red, function()
     setHeaderSub("остановлено"); notify("Стоп", C.red)
 end, ord); ord = ord + 1
 
+-- ═════════ PHYSICS TAB ═════════
+ord = 1
+section(tabPhys, "Тело", "🏋", ord); ord = ord + 1
+refs.hipSlider = slider(tabPhys, "HipHeight (парение)", 0, 50, S.Phys.HipHeight, function(v)
+    setHipHeight(v); saveConfig()
+end, ord, 1); ord = ord + 1
+
+refs.scaleSlider = slider(tabPhys, "Scale персонажа (x100)", 50, 500, S.Phys.Scale * 100, function(v)
+    setScale(v / 100); saveConfig()
+end, ord); ord = ord + 1
+
+refs.massSlider = slider(tabPhys, "Mass (толкание)", 1, 200, S.Phys.Mass, function(v)
+    S.Phys.Mass = v; saveConfig()
+end, ord); ord = ord + 1
+
+section(tabPhys, "Health", "❤", ord); ord = ord + 1
+refs.applyHealthToggle = toggle(tabPhys, "Применять Health/MaxHealth", S.Phys.ApplyHealthOnSlider, function(on)
+    S.Phys.ApplyHealthOnSlider = on
+    if not on then
+        local h = getHum(); if h then pcall(function() h.MaxHealth = 100; h.Health = 100 end) end
+    end
+    saveConfig()
+end, ord); ord = ord + 1
+
+refs.maxHealthSlider = slider(tabPhys, "MaxHealth", 1, 10000, S.Phys.MaxHealth, function(v)
+    setMaxHealth(v); saveConfig()
+end, ord); ord = ord + 1
+
+refs.healthSlider = slider(tabPhys, "Health", 1, 10000, S.Phys.Health, function(v)
+    setHealth(v); saveConfig()
+end, ord); ord = ord + 1
+
+refs.godToggle = toggle(tabPhys, "Godmode (локальный)", S.Phys.God, function(on)
+    S.Phys.God = on
+    if on then startGod() else stopGod() end
+    saveConfig()
+end, ord); ord = ord + 1
+
+section(tabPhys, "Прыжок / Гравитация", "🦘", ord); ord = ord + 1
+refs.infJumpToggle = toggle(tabPhys, "Бесконечный прыжок", S.Phys.InfJump, function(on)
+    S.Phys.InfJump = on
+    if on then startInfJump() else stopInfJump() end
+    saveConfig()
+end, ord); ord = ord + 1
+
+refs.gravitySlider = slider(tabPhys, "Gravity (workspace)", 0, 500, S.Phys.Gravity, function(v)
+    setGravity(v); saveConfig()
+end, ord, 1); ord = ord + 1
+
+section(tabPhys, "Сброс", "🔁", ord); ord = ord + 1
+button(tabPhys, "↺ Переприменить физику", C.accent, function()
+    applyPhysicsAll(); notify("Физика переприменена", C.green)
+end, ord); ord = ord + 1
+button(tabPhys, "↺ Сбросить всё к дефолту", C.orange, function()
+    S.Phys.HipHeight = 2; S.Phys.Scale = 1; S.Phys.Mass = 1
+    S.Phys.Gravity = 196.2; S.Phys.Health = 100; S.Phys.MaxHealth = 100
+    S.Phys.InfJump = false; S.Phys.God = false
+    setHipHeight(2); setScale(1); setGravity(196.2)
+    setHealth(100); setMaxHealth(100)
+    stopInfJump(); stopGod()
+    pcall(function()
+        refs.hipSlider.Set(2, false); refs.scaleSlider.Set(100, false)
+        refs.massSlider.Set(1, false); refs.gravitySlider.Set(196.2, false)
+        refs.healthSlider.Set(100, false); refs.maxHealthSlider.Set(100, false)
+        refs.infJumpToggle.Set(false, false); refs.godToggle.Set(false, false)
+    end)
+    saveConfig(); notify("Сброс к дефолту", C.cyan)
+end, ord); ord = ord + 1
+
 -- ═════════ SETTINGS TAB ═════════
 ord = 1
 section(tabSettings, "Спавн", "🏠", ord); ord = ord + 1
@@ -1108,12 +1286,11 @@ section(tabSettings, "Фильтры", "🎚", ord); ord = ord + 1
 refs.scanRangeSlider = slider(tabSettings, "Радиус скана (м)", 100, 5000, S.ScanRange, function(v) S.ScanRange = v; saveConfig() end, ord); ord = ord + 1
 refs.grabSlider = slider(tabSettings, "Таймаут подтверждения (с)", 1, 8, S.GrabTimeout, function(v) S.GrabTimeout = v; saveConfig() end, ord); ord = ord + 1
 
--- Blacklist manager
 local blHost = mk("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = C.card,
     BorderSizePixel = 0, LayoutOrder = ord, ZIndex = 3 }, tabSettings)
 round(blHost, 8); stroke(blHost, C.border, 1)
 mk("TextLabel", { Size = UDim2.new(1, -20, 1, 0), Position = UDim2.new(0, 12, 0, 0),
-    BackgroundTransparency = 1, Text = "Blacklist (игнорируются):", TextColor3 = C.text,
+    BackgroundTransparency = 1, Text = "Blacklist (игнор):", TextColor3 = C.text,
     Font = Enum.Font.GothamSemibold, TextSize = 11,
     TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 4 }, blHost)
 ord = ord + 1
@@ -1141,21 +1318,16 @@ local function renderBlList()
             TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 12,
             AutoButtonColor = false, Active = true, ZIndex = 5 }, row)
         round(rm, 4)
-        rm.MouseButton1Click:Connect(function()
-            table.remove(S.Blacklist, i); saveConfig(); renderBlList()
-        end)
+        rm.MouseButton1Click:Connect(function() table.remove(S.Blacklist, i); saveConfig(); renderBlList() end)
     end
 end
 renderBlList()
 
-refs.blInput = textbox(tabSettings, "Добавить в blacklist (напр. egg15)", "", function(t)
+refs.blInput = textbox(tabSettings, "Добавить в blacklist", "", function(t)
     t = string.match(t or "", "^%s*(.-)%s*$") or ""
-    if t ~= "" then
-        table.insert(S.Blacklist, t); saveConfig(); renderBlList(); refs.blInput.Text = ""
-    end
+    if t ~= "" then table.insert(S.Blacklist, t); saveConfig(); renderBlList(); refs.blInput.Text = "" end
 end, ord); ord = ord + 1
 
--- Whitelist manager
 local wlHost = mk("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = C.card,
     BorderSizePixel = 0, LayoutOrder = ord, ZIndex = 3 }, tabSettings)
 round(wlHost, 8); stroke(wlHost, C.border, 1)
@@ -1188,18 +1360,14 @@ local function renderWlList()
             TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 12,
             AutoButtonColor = false, Active = true, ZIndex = 5 }, row)
         round(rm, 4)
-        rm.MouseButton1Click:Connect(function()
-            table.remove(S.Whitelist, i); saveConfig(); renderWlList()
-        end)
+        rm.MouseButton1Click:Connect(function() table.remove(S.Whitelist, i); saveConfig(); renderWlList() end)
     end
 end
 renderWlList()
 
 refs.wlInput = textbox(tabSettings, "Добавить в whitelist", "", function(t)
     t = string.match(t or "", "^%s*(.-)%s*$") or ""
-    if t ~= "" then
-        table.insert(S.Whitelist, t); saveConfig(); renderWlList(); refs.wlInput.Text = ""
-    end
+    if t ~= "" then table.insert(S.Whitelist, t); saveConfig(); renderWlList(); refs.wlInput.Text = "" end
 end, ord); ord = ord + 1
 
 section(tabSettings, "Профили (слоты)", "💾", ord); ord = ord + 1
@@ -1224,12 +1392,18 @@ for slot = 1, 3 do
     round(ldBtn, 6)
     ldBtn.MouseButton1Click:Connect(function()
         if loadSlot(slot) then
-            -- синхронизировать UI
             pcall(function()
                 refs.speedSlider.Set(S.Speed.val, false); refs.speedToggle.Set(S.Speed.on, false); if S.Speed.on then setSpeed(true, S.Speed.val) end
                 refs.jumpSlider.Set(S.Jump.val, false); refs.jumpToggle.Set(S.Jump.on, false); if S.Jump.on then setJump(true, S.Jump.val) end
                 refs.flySlider.Set(S.Fly.speed, false); refs.flyToggle.Set(S.Fly.on, false); if S.Fly.on then setFly(true) end
                 refs.noclipToggle.Set(S.Noclip.on, false); setNoclip(S.Noclip.on)
+                refs.hipSlider.Set(S.Phys.HipHeight, false); setHipHeight(S.Phys.HipHeight)
+                refs.scaleSlider.Set(S.Phys.Scale * 100, false); setScale(S.Phys.Scale)
+                refs.massSlider.Set(S.Phys.Mass, false)
+                refs.gravitySlider.Set(S.Phys.Gravity, false); setGravity(S.Phys.Gravity)
+                refs.healthSlider.Set(S.Phys.Health, false); refs.maxHealthSlider.Set(S.Phys.MaxHealth, false)
+                refs.infJumpToggle.Set(S.Phys.InfJump, false); if S.Phys.InfJump then startInfJump() else stopInfJump() end
+                refs.godToggle.Set(S.Phys.God, false); if S.Phys.God then startGod() else stopGod() end
                 refs.locToggle.Set(S.LocationOnly, false)
                 refs.filterNewToggle.Set(S.FilterOnlyNew, false)
                 refs.hlToggle.Set(S.HighlightOn, false); refs.espToggle.Set(S.ESPOn, false)
@@ -1246,9 +1420,7 @@ for slot = 1, 3 do
                 updSpawnLabel(); renderBlList(); renderWlList()
             end)
             notify("Слот "..slot.." загружен", C.cyan)
-        else
-            notify("Слот "..slot.." пуст", C.gold)
-        end
+        else notify("Слот "..slot.." пуст", C.gold) end
     end)
     ord = ord + 1
 end
@@ -1340,13 +1512,11 @@ local function setFilter(f)
         b.BackgroundColor3 = (k == f) and C.accent or C.card2
         b.TextColor3 = (k == f) and Color3.new(1,1,1) or C.text
     end
-    -- перерисовать лог
     if logLbl then
         local arr, shown = {}, 0
         for i = 1, #logLines do
             if logFilter == "all" or logLines[i].tag == logFilter then
-                table.insert(arr, logLines[i].html)
-                shown = shown + 1
+                table.insert(arr, logLines[i].html); shown = shown + 1
                 if shown >= 40 then break end
             end
         end
@@ -1391,20 +1561,21 @@ UIS.InputBegan:Connect(function(i, gp)
         notify("F3: скан", C.cyan)
     end
     if i.KeyCode == Enum.KeyCode.F4 then switchTab("main") end
-    if i.KeyCode == Enum.KeyCode.F5 then switchTab("settings") end
-    if i.KeyCode == Enum.KeyCode.F6 then switchTab("tools") end
-    if i.KeyCode == Enum.KeyCode.F7 then switchTab("log") end
+    if i.KeyCode == Enum.KeyCode.F5 then switchTab("phys") end
+    if i.KeyCode == Enum.KeyCode.F6 then switchTab("settings") end
+    if i.KeyCode == Enum.KeyCode.F7 then switchTab("tools") end
+    if i.KeyCode == Enum.KeyCode.F8 then switchTab("log") end
 end)
 
 switchTab("main")
-notify("Kaisar v11 загружен", C.accent)
-task.delay(0.6, function() notify("F1 свернуть · F2 стоп · F3 скан · F4-F7 табы", C.cyan) end)
+notify("Kaisar v12 загружен", C.accent)
+task.delay(0.6, function() notify("F1-F8 табы · F3 скан · физика в табе", C.cyan) end)
 
 end)
 
 if ok then
-    print("[Kaisar Lite v11] ✓ OK")
+    print("[Kaisar Lite v12] ✓ OK")
 else
-    warn("[Kaisar Lite v11] FATAL: " .. tostring(err))
+    warn("[Kaisar Lite v12] FATAL: " .. tostring(err))
     if debug and debug.traceback then warn(debug.traceback()) end
 end
