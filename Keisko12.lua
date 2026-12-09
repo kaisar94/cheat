@@ -1741,4 +1741,58 @@ logLbl = mk("TextLabel", { Size = UDim2.new(1,0,0,420), BackgroundColor3 = C.car
     LayoutOrder = ord, ZIndex = 3 }, tabLog)
 round(logLbl, 6); stroke(logLbl, C.border, 1); pad(logLbl, 6)
 ord = ord + 1
-button(tabLog, "🧹 Очистить", C.red, function()
+button(tabLog, "🧹 Очистить", C.red, function() logLines={}; if logLbl then logLbl.Text="" end end, ord); ord = ord + 1
+
+-- HOTKEYS
+UIS.InputBegan:Connect(function(i, gp)
+    if gp then return end
+    if i.KeyCode == Enum.KeyCode.F1 then setMinimized(not S.Minimized) end
+    if i.KeyCode == Enum.KeyCode.F2 then
+        S.Auto=false
+        if S.AutoThread then pcall(task.cancel, S.AutoThread); S.AutoThread=nil end
+        setSub("stop"); notify("F2 стоп", C.red)
+    end
+    if i.KeyCode == Enum.KeyCode.F3 then
+        pcall(function()
+            scanAll(); applyVis()
+            if scanLabel then scanLabel.Text = ("Предметов: %d"):format(#S.Items) end
+            if clusterLabel then clusterLabel.Text = ("Кластеров: %d"):format(#S.Clusters) end
+            renderList(); updProgBar()
+        end)
+        notify("F3 скан", C.cyan)
+    end
+    if i.KeyCode == Enum.KeyCode.F4 then switchTab("main") end
+    if i.KeyCode == Enum.KeyCode.F5 then switchTab("phys") end
+    if i.KeyCode == Enum.KeyCode.F6 then switchTab("scan") end
+    if i.KeyCode == Enum.KeyCode.F7 then switchTab("an") end
+    if i.KeyCode == Enum.KeyCode.F8 then switchTab("diag") end
+    if i.KeyCode == Enum.KeyCode.F9 then switchTab("settings") end
+    if i.KeyCode == Enum.KeyCode.F10 then
+        local ok2 = pcall(function() globalScan(); renderAnalysis() end)
+        notify(ok2 and "F10 global" or "F10 err", ok2 and C.cyan or C.red)
+    end
+end)
+
+-- auto global scan
+task.delay(2, function()
+    if S.AutoGlobalScan then
+        pcall(function()
+            globalScan(); renderAnalysis()
+            log(("Авто-глоб скан: %d имён"):format((function() local n=0; for _ in pairs(S.GlobalIndex) do n=n+1 end; return n end)()), C.cyan, "info")
+        end)
+    end
+end)
+
+switchTab("main")
+notify("Kaisar v15 загружен", C.accent)
+task.delay(0.5, function() notify("SOLARA · скан устойчив", C.cyan) end)
+task.delay(1, function() notify("Anti-detect активен постоянно", C.green) end)
+
+end)
+
+if ok then
+    print("[Kaisar Lite v15] ✓ OK")
+else
+    warn("[Kaisar Lite v15] FATAL: " .. tostring(err))
+    if debug and debug.traceback then warn(debug.traceback()) end
+end
