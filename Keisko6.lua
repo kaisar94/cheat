@@ -1,7 +1,7 @@
 -- Luau, Roblox executor, client-side
--- Kaisar Lite v5 — scan eggs, take one → back to spawn, remember spawn, speed/jump до 10000
+-- Kaisar Lite v6 — eggs-only scan, instant TP-back when egg in hand, remember spawn
 
-print("[Kaisar Lite v5] BOOT")
+print("[Kaisar Lite v6] BOOT")
 local ok, err = pcall(function()
 
 local Players = game:GetService("Players")
@@ -11,16 +11,13 @@ local TweenSvc = game:GetService("TweenService")
 local WS = workspace
 local LP = Players.LocalPlayer
 
-local function getPG()
-    return LP:FindFirstChildOfClass("PlayerGui")
-end
-
+local function getPG() return LP:FindFirstChildOfClass("PlayerGui") end
 local PlayerGui = getPG()
 if not PlayerGui then
     local t0 = tick()
     repeat task.wait(0.1); PlayerGui = getPG() until PlayerGui or tick() - t0 > 10
 end
-if not PlayerGui then warn("[Kaisar Lite v5] PlayerGui недоступен"); return end
+if not PlayerGui then warn("[Kaisar Lite v6] PlayerGui недоступен"); return end
 
 for _, o in ipairs(PlayerGui:GetChildren()) do
     if o:IsA("ScreenGui") and o.Name:match("^Kaisar") then
@@ -59,11 +56,27 @@ end
 local function getHum() local c = LP.Character; return c and c:FindFirstChildOfClass("Humanoid") end
 local function getRoot() local c = LP.Character; return c and c:FindFirstChild("HumanoidRootPart") end
 local function getBP() return LP:FindFirstChildOfClass("Backpack") end
-local function countTools()
-    local bp = getBP(); if not bp then return 0 end
+
+-- считаем яйца/тулы и в Backpack, и в Character (эквип считается как "в руках")
+local function countToolsTotal()
     local n = 0
-    for _, c in ipairs(bp:GetChildren()) do if c:IsA("Tool") then n = n + 1 end end
+    local bp = getBP()
+    if bp then
+        for _, c in ipairs(bp:GetChildren()) do if c:IsA("Tool") then n = n + 1 end end
+    end
+    local ch = LP.Character
+    if ch then
+        for _, c in ipairs(ch:GetChildren()) do if c:IsA("Tool") then n = n + 1 end end
+    end
     return n
+end
+local function hasToolInHand()
+    local ch = LP.Character
+    if not ch then return false end
+    for _, c in ipairs(ch:GetChildren()) do
+        if c:IsA("Tool") then return true end
+    end
+    return false
 end
 local function objPos(o)
     if o:IsA("BasePart") then return o.Position end
@@ -87,7 +100,6 @@ local S = {
     Fail = 0,
     SpawnPos = nil,
     ReturnAfterEach = true,
-    kw = {"egg","pet","monster","animal","creature","dragon","unicorn","phoenix","slime","chick","mob","beast"},
 }
 
 -- ═════════ SPEED / JUMP ═════════
@@ -151,7 +163,8 @@ local function tpTween(targetPos, speed)
 end
 
 local function tpInstant(targetPos)
-    local r = getRoot(); if r then r.CFrame = CFrame.new(targetPos) end
+    local r = getRoot(); if not r then return false end
+    r.CFrame = CFrame.new(targetPos)
     return true
 end
 
@@ -163,16 +176,17 @@ local function tpTo(targetPos)
     else return tpInstant(targetPos) end
 end
 
--- ═════════ SCAN ═════════
+-- ═════════ SCAN (strict eggs-only) ═════════
 local function isEgg(o)
+    -- 1) имя содержит "egg"
     local ln = string.lower(o.Name)
-    for _, k in ipairs(S.kw) do
-        if string.find(ln, k, 1, true) then return true end
-    end
+    if string.find(ln, "egg", 1, true) then return true end
+    -- 2) иначе — только если в ProximityPrompt явно про egg
     for _, d in ipairs(o:GetDescendants()) do
         if d:IsA("ProximityPrompt") then
             local at = string.lower(d.ActionText or "")
-            if at:find("collect") or at:find("pick") or at:find("grab") or at:find("take") or at:find("steal") then
+            local ot = string.lower(d.ObjectText or "")
+            if at:find("egg", 1, true) or ot:find("egg", 1, true) then
                 return true
             end
         end
@@ -208,13 +222,11 @@ end
 -- ═════════ SPAWN ═════════
 local function rememberSpawn()
     local r = getRoot()
-    if r then
-        S.SpawnPos = r.Position
-        return true
-    end
+    if r then S.SpawnPos = r.Position; return true end
     return false
 end
 
+-- обычный возврат (для промахов) — по выбранному режиму TP
 local function returnToSpawn()
     if not S.SpawnPos then return false end
     local r = getRoot(); if not r then return false end
@@ -223,10 +235,18 @@ local function returnToSpawn()
     return true
 end
 
+-- мгновенный возврат — CFrame напрямую, без MoveTo/Tween (используется при успехе)
+local function returnToSpawnInstant()
+    if not S.SpawnPos then return false end
+    local r = getRoot(); if not r then return false end
+    r.CFrame = CFrame.new(S.SpawnPos + Vector3.new(0, 3, 0))
+    return true
+end
+
 -- ═════════ GRAB ═════════
 local function grabEgg(o)
     if not o or not o.Parent then return false end
-    local before = countTools()
+    local before = countToolsTotal()
 
     for _, d in ipairs(o:GetDescendants()) do
         if d:IsA("ProximityPrompt") and d.Enabled then
@@ -257,8 +277,10 @@ local function grabEgg(o)
         end
     end
 
-    task.wait(0.25)
-    return countTools() > before
+    -- короткая пауза и проверка: яйцо уже в руках или в бэкпаке?
+    task.wait(0.1)
+    if hasToolInHand() then return true end
+    return countToolsTotal() > before
 end
 
 -- ═════════ UI LOG ═════════
@@ -277,25 +299,30 @@ local function log(msg)
     print("[Kaisar] " .. tostring(msg))
 end
 
--- ═════════ STEAL ONE ═════════
+-- ═════════ STEAL ONE (take → instant TP back if got egg) ═════════
 local function stealOne(egg)
     if not egg or not egg.obj or not egg.obj.Parent then return false end
     log(("TP → %s (%.0fm)"):format(egg.name, egg.dist))
     tpTo(egg.pos + Vector3.new(0, 4, 0))
-    task.wait(0.2)
+    task.wait(0.15)
     local okG = grabEgg(egg.obj)
+
     if okG then
         log(("  ✓ %s"):format(egg.name))
         S.Total = S.Total + 1
+        -- яйцо в руках → мгновенный возврат на спавн, без анимации
+        if S.SpawnPos then
+            returnToSpawnInstant()
+            task.wait(0.05)
+        end
     else
         log(("  ✗ %s"):format(egg.name))
         S.Fail = S.Fail + 1
-    end
-
-    if S.ReturnAfterEach and S.SpawnPos then
-        log("  ↩ назад на спавн")
-        returnToSpawn()
-        task.wait(0.25)
+        -- промах → обычный возврат по выбранному режиму TP
+        if S.ReturnAfterEach and S.SpawnPos then
+            returnToSpawn()
+            task.wait(0.2)
+        end
     end
 
     return okG
@@ -314,11 +341,11 @@ local function stealAll()
     log(("═══ СТАРТ: %d яиц ═══"):format(#S.Eggs))
 
     S.AutoThread = task.spawn(function()
-        for i, e in ipairs(S.Eggs) do
+        for _, e in ipairs(S.Eggs) do
             if not S.Auto then break end
             if e.obj and e.obj.Parent then
                 stealOne(e)
-                task.wait(0.1)
+                task.wait(0.05)
             end
         end
         log(("═══ END: %d собрано, %d фейлов ═══"):format(S.Total, S.Fail))
@@ -350,11 +377,11 @@ mk("TextLabel", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text
     TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBlack, TextSize = 18, ZIndex = 4 }, logo)
 
 mk("TextLabel", { Size = UDim2.new(0, 300, 0, 22), Position = UDim2.new(0, 54, 0, 10),
-    BackgroundTransparency = 1, Text = "Kaisar Lite v5",
+    BackgroundTransparency = 1, Text = "Kaisar Lite v6",
     TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 16,
     TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, header)
 mk("TextLabel", { Size = UDim2.new(0, 300, 0, 14), Position = UDim2.new(0, 54, 0, 30),
-    BackgroundTransparency = 1, Text = "take → spawn → repeat · speed · jump",
+    BackgroundTransparency = 1, Text = "eggs-only · instant TP-back · speed · jump",
     TextColor3 = C.dim, Font = Enum.Font.Gotham, TextSize = 10,
     TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, header)
 
@@ -560,15 +587,15 @@ end, 9)
 
 button(content, "↩ Вернуться на спавн", C.cyan, function()
     if not S.SpawnPos then notify("Сначала запомни спавн", C.gold); return end
-    returnToSpawn()
-    notify("На спавне", C.cyan)
+    returnToSpawnInstant()
+    notify("На спавне (instant)", C.cyan)
 end, 10)
 
-toggle(content, "Возврат на спавн после каждого яйца", true, function(on)
+toggle(content, "Обычный возврат после промаха", true, function(on)
     S.ReturnAfterEach = on
 end, 11)
 
-section("Режим TP", "🚀", 12)
+section("Режим TP (для подхода к яйцу)", "🚀", 12)
 local tpmodeStatus = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = C.card2,
     BorderSizePixel = 0, Text = "Режим: MoveTo (безопасный)", TextColor3 = C.green,
     Font = Enum.Font.GothamSemibold, TextSize = 11,
@@ -592,7 +619,7 @@ slider(content, "Tween speed", 100, 3000, 500, function(v)
     S.TweenSpeed = v
 end, 18)
 
-section("Сканер яиц", "🔍", 19)
+section("Сканер яиц (только egg)", "🔍", 19)
 
 scanLabel = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = C.card2,
     BorderSizePixel = 0, Text = "Яиц найдено: 0", TextColor3 = C.dim,
@@ -661,7 +688,7 @@ mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(
 
 section("Украсть", "🥚", 24)
 
-button(content, "🥚 УКРАСТЬ ВСЁ СРАЗУ", C.green, function()
+button(content, "🥚 УКРАСТЬ ВСЁ (instant back)", C.green, function()
     if S.AutoThread then notify("Уже идёт", C.gold); return end
     if not S.SpawnPos then
         notify("Спавн не запомнен — жми «Запомнить спавн»", C.gold)
@@ -691,14 +718,14 @@ logLbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 180), BackgroundColor3 = C.
     LayoutOrder = 28, ZIndex = 3 }, content)
 round(logLbl, 6); stroke(logLbl, C.border, 1); pad(logLbl, 6)
 
-notify("Kaisar v5 загружен", C.accent)
+notify("Kaisar v6 загружен", C.accent)
 task.delay(0.5, function() notify("Запомни спавн → Сканируй → УКРАСТЬ ВСЁ", C.cyan) end)
 
 end)
 
 if ok then
-    print("[Kaisar Lite v5] ✓ OK")
+    print("[Kaisar Lite v6] ✓ OK")
 else
-    warn("[Kaisar Lite v5] FATAL: "..tostring(err))
+    warn("[Kaisar Lite v6] FATAL: "..tostring(err))
     if debug and debug.traceback then warn(debug.traceback()) end
 end
