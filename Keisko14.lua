@@ -1794,4 +1794,161 @@ for slot = 1, 3 do
         TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 9,
         AutoButtonColor = false, Active = true, ZIndex = 4 }, row)
     round(svBtn, 5)
-    svBtn.MouseButton1Click:
+    svBtn.MouseButton1Click:Connect(function() saveSlot(slot); notify("Слот "..slot.." save", C.green) end)
+    local ldBtn = mk("TextButton", { Size = UDim2.new(0,80,0,24), Position = UDim2.new(1,-86,0.5,-12),
+        BackgroundColor3 = C.accent2, BorderSizePixel = 0, Text = "Load",
+        TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 9,
+        AutoButtonColor = false, Active = true, ZIndex = 4 }, row)
+    round(ldBtn, 5)
+    ldBtn.MouseButton1Click:Connect(function()
+        if loadSlot(slot) then
+            pcall(function()
+                refs.speedSlider.Set(S.Speed.val, false); refs.speedToggle.Set(S.Speed.on, false); if S.Speed.on then setSpeed(true,S.Speed.val) end
+                refs.jumpSlider.Set(S.Jump.val, false); refs.jumpToggle.Set(S.Jump.on, false); if S.Jump.on then setJump(true,S.Jump.val) end
+                refs.flyToggle.Set(S.Fly.on, false); if S.Fly.on then setFly(true) end
+                refs.noclipToggle.Set(S.Noclip.on, false); setNoclip(S.Noclip.on)
+                refs.returnEachToggle.Set(S.ReturnEach, false)
+                refs.returnBetweenToggle.Set(S.ReturnBetweenClusters, false)
+                refs.returnEndToggle.Set(S.ReturnEnd, false)
+                refs.repeatToggle.Set(S.AutoRepeat, false)
+                refs.tspToggle.Set(S.TSP, false)
+                refs.clusterSlider.Set(S.ClusterRadius, false)
+                refs.postReturnSlider.Set(S.PostReturnDelay, false)
+                refs.betweenSlider.Set(S.BetweenItemsDelay, false)
+                refs.walkBoostSlider.Set(S.WalkBoost, false)
+                refs.tweenSlider.Set(S.TweenSpeed, false)
+                refs.scanRangeSlider.Set(S.ScanRange, false)
+                refs.grabSlider.Set(S.GrabTimeout, false)
+                refs.autoSwapToggle.Set(S.AutoSwapOn, false)
+                pcall(function() refs.swapTargetBox.Text = S.AutoSwapTarget or "" end)
+                updSpawnL()
+            end)
+            notify("Слот "..slot.." load", C.cyan)
+        else notify("Слот "..slot.." пуст", C.gold) end
+    end)
+    ord = ord + 1
+end
+
+section(tabSettings, "Прочее", "⚙", ord); ord = ord + 1
+refs.nativeNotifyToggle = toggle(tabSettings, "Roblox-уведомления", S.NativeNotify, function(on) S.NativeNotify=on; saveCfg() end, ord); ord = ord + 1
+refs.urlBox = textbox(tabSettings, "URL для реинжекта", S.ScriptURL, function(t) S.ScriptURL=t; saveCfg() end, ord); ord = ord + 1
+button(tabSettings, "🔁 Rejoin", C.orange, function()
+    notify("Переподключаюсь...", C.orange); task.wait(0.3); rejoin(S.ScriptURL)
+end, ord); ord = ord + 1
+local statsL = label(tabSettings, "…", C.cyan, ord, 36); ord = ord + 1
+local function updStats()
+    local dt = tick()-S.SessionStart
+    local mins = dt/60
+    local rate = mins>0 and (S.SessionTaken/mins) or 0
+    statsL.Text = ("Взято: %d · %.1fм · %.1f/мин · Всего: %d"):format(S.SessionTaken, mins, rate, progCount())
+end
+updStats()
+task.spawn(function()
+    while win.Parent do
+        task.wait(2)
+        pcall(updStats)
+    end
+end)
+button(tabSettings, "🧹 Сброс прогресса", C.red, function()
+    S.Progress = {}; saveProg(); updProgBar(); notify("Сброс", C.red)
+end, ord); ord = ord + 1
+
+-- ═════════ LOG TAB ═════════
+ord = 1
+section(tabLog, "Фильтр", "🎚", ord); ord = ord + 1
+local fRow = mk("Frame", { Size = UDim2.new(1,0,0,26), BackgroundColor3 = C.card,
+    BorderSizePixel = 0, LayoutOrder = ord, ZIndex = 3 }, tabLog)
+round(fRow, 6); stroke(fRow, C.border, 1)
+mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, FillDirection = Enum.FillDirection.Horizontal,
+    Padding = UDim.new(0, 3), VerticalAlignment = Enum.VerticalAlignment.Center,
+    HorizontalAlignment = Enum.HorizontalAlignment.Center }, fRow)
+mk("UIPadding", { PaddingTop = UDim.new(0, 3), PaddingBottom = UDim.new(0, 3) }, fRow)
+ord = ord + 1
+local fBtns = {}
+local function setF(f)
+    logFilter = f
+    for k,b in pairs(fBtns) do
+        b.BackgroundColor3 = (k==f) and C.accent or C.card2
+        b.TextColor3 = (k==f) and Color3.new(1,1,1) or C.text
+    end
+    if logLbl then
+        local arr, shown = {}, 0
+        for i=1,#logLines do
+            if logFilter=="all" or logLines[i].tag==logFilter then
+                table.insert(arr, logLines[i].html); shown=shown+1
+                if shown>=40 then break end
+            end
+        end
+        logLbl.Text = table.concat(arr, "\n")
+    end
+end
+for _, f in ipairs({"all","success","fail","tp","info"}) do
+    local b = mk("TextButton", { Size = UDim2.new(1/5, -3, 0, 20),
+        BackgroundColor3 = (f=="all") and C.accent or C.card2, BorderSizePixel = 0,
+        Text = f, TextColor3 = (f=="all") and Color3.new(1,1,1) or C.text,
+        Font = Enum.Font.GothamBold, TextSize = 9, AutoButtonColor = false, Active = true, ZIndex = 4 }, fRow)
+    round(b, 4)
+    b.MouseButton1Click:Connect(function() setF(f) end)
+    fBtns[f] = b
+end
+logLbl = mk("TextLabel", { Size = UDim2.new(1,0,0,420), BackgroundColor3 = C.card2,
+    BorderSizePixel = 0, Text = "Жду...", TextColor3 = C.text,
+    Font = Enum.Font.Code, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left,
+    TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true, RichText = true,
+    LayoutOrder = ord, ZIndex = 3 }, tabLog)
+round(logLbl, 6); stroke(logLbl, C.border, 1); pad(logLbl, 6)
+ord = ord + 1
+button(tabLog, "🧹 Очистить", C.red, function() logLines={}; if logLbl then logLbl.Text="" end end, ord); ord = ord + 1
+
+-- HOTKEYS
+UIS.InputBegan:Connect(function(i, gp)
+    if gp then return end
+    if i.KeyCode == Enum.KeyCode.F1 then setMinimized(not S.Minimized) end
+    if i.KeyCode == Enum.KeyCode.F2 then
+        S.Auto=false
+        if S.AutoThread then pcall(task.cancel, S.AutoThread); S.AutoThread=nil end
+        setSub("stop"); notify("F2 стоп", C.red)
+    end
+    if i.KeyCode == Enum.KeyCode.F3 then
+        pcall(function()
+            scanAll(); applyVis()
+            if scanLabel then scanLabel.Text = ("Предметов: %d"):format(#S.Items) end
+            if clusterLabel then clusterLabel.Text = ("Кластеров: %d"):format(#S.Clusters) end
+            renderList(); updProgBar()
+        end)
+        notify("F3 скан", C.cyan)
+    end
+    if i.KeyCode == Enum.KeyCode.F4 then switchTab("main") end
+    if i.KeyCode == Enum.KeyCode.F5 then switchTab("phys") end
+    if i.KeyCode == Enum.KeyCode.F6 then switchTab("collect") end
+    if i.KeyCode == Enum.KeyCode.F7 then switchTab("an") end
+    if i.KeyCode == Enum.KeyCode.F8 then switchTab("diag") end
+    if i.KeyCode == Enum.KeyCode.F9 then switchTab("settings") end
+    if i.KeyCode == Enum.KeyCode.F10 then
+        local ok2 = pcall(function() globalScan(); renderAnalysis(); renderIndexList() end)
+        notify(ok2 and "F10 global" or "F10 err", ok2 and C.cyan or C.red)
+    end
+end)
+
+task.delay(2, function()
+    if S.AutoGlobalScan then
+        pcall(function()
+            globalScan(); renderAnalysis(); renderIndexList()
+            log(("Авто-глоб: %d имён"):format((function() local n=0; for _ in pairs(S.GlobalIndex) do n=n+1 end; return n end)()), C.cyan, "info")
+        end)
+    end
+end)
+
+switchTab("main")
+notify("Kaisar v16 загружен", C.accent)
+task.delay(0.5, function() notify("Свап в табе Замена · сбор в одном", C.cyan) end)
+task.delay(1, function() notify("Anti-detect активен", C.green) end)
+
+end)
+
+if ok then
+    print("[Kaisar Lite v16] ✓ OK")
+else
+    warn("[Kaisar Lite v16] FATAL: " .. tostring(err))
+    if debug and debug.traceback then warn(debug.traceback()) end
+end
